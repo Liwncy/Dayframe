@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
 use image::RgbaImage;
 use imageproc::drawing::draw_filled_rect_mut;
 use imageproc::rect::Rect;
@@ -14,6 +13,7 @@ use super::model::{ProgressComponent, RenderComponent, RenderModel, TextAlign, T
 use super::panel::draw_panel;
 use super::text::FontBook;
 use super::RenderError;
+use crate::paths::app_data_dir;
 
 pub fn render_to_image(model: &RenderModel) -> Result<RgbaImage, RenderError> {
     let mut canvas = RgbaImage::new(model.resolution.width, model.resolution.height);
@@ -75,14 +75,7 @@ pub fn render_to_path(model: &RenderModel, path: impl AsRef<Path>) -> Result<Pat
 }
 
 pub fn default_output_path() -> PathBuf {
-    ProjectDirs::from("com", "Dayframe", "Dayframe")
-        .map(|project_dirs| {
-            project_dirs
-                .data_local_dir()
-                .join("output")
-                .join("today.png")
-        })
-        .unwrap_or_else(|| PathBuf::from(".dayframe/output/today.png"))
+    app_data_dir().join("output").join("today.png")
 }
 
 fn draw_progress(

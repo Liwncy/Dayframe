@@ -1,12 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
-
 use super::migrate::migrate_value;
 use super::model::AppConfig;
 use super::validate::validate_config;
 use super::{ConfigError, CURRENT_CONFIG_VERSION};
+use crate::paths::app_data_dir;
 
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig, ConfigError> {
     let path = path.as_ref();
@@ -44,14 +43,9 @@ pub fn profile_path(profile: &str) -> PathBuf {
     } else {
         profile.trim()
     };
-    ProjectDirs::from("com", "Dayframe", "Dayframe")
-        .map(|project_dirs| {
-            project_dirs
-                .data_local_dir()
-                .join("profiles")
-                .join(format!("{safe_name}.json"))
-        })
-        .unwrap_or_else(|| PathBuf::from(format!(".dayframe/profiles/{safe_name}.json")))
+    app_data_dir()
+        .join("profiles")
+        .join(format!("{safe_name}.json"))
 }
 
 pub fn parse_json(contents: &str) -> Result<AppConfig, ConfigError> {

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::config::ScheduleSettings;
 
-use super::WindowsIntegrationError;
+use super::{explain_access_denied, WindowsIntegrationError};
 
 pub const DAILY_TASK_NAME: &str = "Dayframe Daily Generate";
 pub const UNLOCK_TASK_NAME: &str = "Dayframe On Unlock Generate";
@@ -271,7 +271,9 @@ fn run_schtasks<const N: usize>(args: [&str; N]) -> Result<(), WindowsIntegratio
         Err(WindowsIntegrationError::Command {
             program: "schtasks.exe".to_owned(),
             code: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            stderr: explain_access_denied(
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            ),
         })
     }
 }

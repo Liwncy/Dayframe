@@ -39,3 +39,12 @@ pub enum WindowsIntegrationError {
     #[error("计划任务名称无效")]
     InvalidTaskName,
 }
+
+pub(crate) fn explain_access_denied(message: String) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("access is denied") || message.contains("拒绝访问") {
+        format!("{message}。当前进程权限不足，请从正常桌面进程启动 Dayframe 后再试")
+    } else {
+        message
+    }
+}

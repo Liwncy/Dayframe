@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::WindowsIntegrationError;
+use super::{explain_access_denied, WindowsIntegrationError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WallpaperMode {
@@ -75,12 +75,15 @@ fn set_wallpaper_api(path: &Path) -> Result<(), WindowsIntegrationError> {
         )
     };
     if result == 0 {
-        Err(WindowsIntegrationError::Api {
-            operation: "SystemParametersInfoW(SPI_SETDESKWALLPAPER)".to_owned(),
-            code: std::io::Error::last_os_error()
-                .raw_os_error()
-                .unwrap_or_default() as u32,
-        })
+        let code = std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or_default() as u32;
+        let operation = if code == 5 {
+            "SystemParametersInfoW(SPI_SETDESKWALLPAPER)，当前进程权限不足".to_owned()
+        } else {
+            "SystemParametersInfoW(SPI_SETDESKWALLPAPER)".to_owned()
+        };
+        Err(WindowsIntegrationError::Api { operation, code })
     } else {
         Ok(())
     }
@@ -108,10 +111,17 @@ fn set_display_mode(mode: WallpaperMode) -> Result<(), WindowsIntegrationError> 
                 source,
             })?;
         if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            if stderr.to_ascii_lowercase().contains("access is denied")
+                || stderr.contains("拒绝访问")
+            {
+                tracing::warn!(name, "could not update wallpaper display mode, continuing");
+                continue;
+            }
             return Err(WindowsIntegrationError::Command {
                 program: "reg.exe".to_owned(),
                 code: output.status.code(),
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                stderr: explain_access_denied(stderr),
             });
         }
     }

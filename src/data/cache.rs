@@ -4,9 +4,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::paths::app_data_dir;
 
 use super::DataError;
 
@@ -167,9 +168,7 @@ impl CacheStore {
 }
 
 pub fn default_cache_dir() -> PathBuf {
-    ProjectDirs::from("com", "Dayframe", "Dayframe")
-        .map(|project_dirs| project_dirs.cache_dir().join("response"))
-        .unwrap_or_else(|| PathBuf::from(".dayframe/cache/response"))
+    app_data_dir().join("cache").join("response")
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DataError> {

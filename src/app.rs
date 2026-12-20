@@ -18,6 +18,12 @@ use crate::windows::wallpaper::{WallpaperManager, WallpaperMode};
 
 const RESIZE_HANDLE_SIZE: f32 = 14.0;
 
+fn editor_panel_frame() -> egui::Frame {
+    egui::Frame::none()
+        .fill(egui::Color32::from_rgb(15, 23, 34))
+        .inner_margin(egui::Margin::same(16.0))
+}
+
 #[derive(Debug, Clone)]
 enum CanvasInteraction {
     Move {
@@ -55,7 +61,7 @@ pub struct DayframeApp {
 
 impl DayframeApp {
     pub fn new(creation_context: &eframe::CreationContext<'_>, state: AppState) -> Self {
-        creation_context.egui_ctx.set_visuals(egui::Visuals::dark());
+        crate::ui::configure_context(&creation_context.egui_ctx);
         Self {
             state,
             interaction: None,
@@ -64,82 +70,118 @@ impl DayframeApp {
     }
 
     fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Dayframe");
-            ui.separator();
-            ui.label("信息壁纸编辑器");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("保存").clicked() {
-                    match self.state.config.save() {
-                        Ok(()) => self.state.set_status("已保存"),
-                        Err(error) => {
-                            tracing::error!(%error, "failed to save profile");
-                            self.state.set_status(format!("保存失败，{error}"));
-                        }
-                    }
-                }
-                if ui.button("生成 PNG").clicked() {
-                    match validate_config(&self.state.config.profile) {
-                        Ok(()) => {
-                            let model = RenderModel::from_config(&self.state.config.profile);
-                            match render_to_path(&model, default_output_path()) {
-                                Ok(path) => self
-                                    .state
-                                    .set_status(format!("PNG 已生成，{}", path.display())),
+        egui::Frame::none()
+            .fill(egui::Color32::from_rgb(11, 18, 29))
+            .inner_margin(egui::Margin::symmetric(18.0, 10.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Dayframe")
+                            .size(22.0)
+                            .strong()
+                            .color(egui::Color32::from_rgb(241, 245, 249)),
+                    );
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new("信息壁纸编辑器")
+                            .size(14.0)
+                            .color(egui::Color32::from_rgb(148, 163, 184)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new(egui::RichText::new("保存").strong()))
+                            .clicked()
+                        {
+                            match self.state.config.save() {
+                                Ok(()) => self.state.set_status("已保存"),
                                 Err(error) => {
-                                    tracing::error!(%error, "failed to render PNG");
-                                    self.state.set_status(format!("PNG 生成失败，{error}"));
+                                    tracing::error!(%error, "failed to save profile");
+                                    self.state.set_status(format!("保存失败，{error}"));
                                 }
                             }
                         }
-                        Err(error) => self
-                            .state
-                            .set_status(format!("配置无效，无法生成 PNG，{error}")),
-                    }
-                }
-                if ui.button("设置壁纸").clicked() {
-                    match validate_config(&self.state.config.profile) {
-                        Ok(()) => {
-                            let model = RenderModel::from_config(&self.state.config.profile);
-                            let output_path = default_output_path();
-                            match render_to_path(&model, &output_path) {
-                                Ok(path) => match WallpaperManager
-                                    .set_wallpaper(&path, WallpaperMode::Fill)
-                                {
-                                    Ok(path) => self
-                                        .state
-                                        .set_status(format!("壁纸已设置，{}", path.display())),
-                                    Err(error) => {
-                                        tracing::error!(%error, "failed to set wallpaper");
-                                        self.state.set_status(format!("设置壁纸失败，{error}"));
+                        if ui.button("导出 PNG").clicked() {
+                            match validate_config(&self.state.config.profile) {
+                                Ok(()) => {
+                                    let model =
+                                        RenderModel::from_config(&self.state.config.profile);
+                                    match render_to_path(&model, default_output_path()) {
+                                        Ok(path) => self
+                                            .state
+                                            .set_status(format!("PNG 已生成，{}", path.display())),
+                                        Err(error) => {
+                                            tracing::error!(%error, "failed to render PNG");
+                                            self.state.set_status(format!("PNG 生成失败，{error}"));
+                                        }
                                     }
-                                },
-                                Err(error) => {
-                                    tracing::error!(%error, "failed to render wallpaper");
-                                    self.state.set_status(format!("生成壁纸失败，{error}"));
                                 }
+                                Err(error) => self
+                                    .state
+                                    .set_status(format!("配置无效，无法生成 PNG，{error}")),
                             }
                         }
-                        Err(error) => self
-                            .state
-                            .set_status(format!("配置无效，无法设置壁纸，{error}")),
-                    }
-                }
-                if ui.button("重置示例").clicked() {
-                    self.state.reset_to_defaults();
-                    self.interaction = None;
-                    info!("reset application state to defaults");
-                }
-                if self.state.config.is_dirty {
-                    ui.label("未保存");
-                }
-                ui.label(&self.state.editor.status_message);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("设置壁纸")
+                                        .color(egui::Color32::from_rgb(191, 219, 254))
+                                        .strong(),
+                                )
+                                .fill(egui::Color32::from_rgb(30, 64, 175)),
+                            )
+                            .clicked()
+                        {
+                            match validate_config(&self.state.config.profile) {
+                                Ok(()) => {
+                                    let model =
+                                        RenderModel::from_config(&self.state.config.profile);
+                                    let output_path = default_output_path();
+                                    match render_to_path(&model, &output_path) {
+                                        Ok(path) => match WallpaperManager
+                                            .set_wallpaper(&path, WallpaperMode::Fill)
+                                        {
+                                            Ok(path) => self.state.set_status(format!(
+                                                "壁纸已设置，{}",
+                                                path.display()
+                                            )),
+                                            Err(error) => {
+                                                tracing::error!(%error, "failed to set wallpaper");
+                                                self.state
+                                                    .set_status(format!("设置壁纸失败，{error}"));
+                                            }
+                                        },
+                                        Err(error) => {
+                                            tracing::error!(%error, "failed to render wallpaper");
+                                            self.state.set_status(format!("生成壁纸失败，{error}"));
+                                        }
+                                    }
+                                }
+                                Err(error) => self
+                                    .state
+                                    .set_status(format!("配置无效，无法设置壁纸，{error}")),
+                            }
+                        }
+                        if ui.button("重置示例").clicked() {
+                            self.state.reset_to_defaults();
+                            self.interaction = None;
+                            info!("reset application state to defaults");
+                        }
+                        if self.state.config.is_dirty {
+                            ui.label("未保存");
+                        }
+                        ui.label(&self.state.editor.status_message);
+                    });
+                });
             });
-        });
     }
 
     fn draw_settings(&mut self, ui: &mut egui::Ui) {
-        ui.heading("方案设置");
+        ui.label(egui::RichText::new("方案设置").size(18.0).strong());
+        ui.label(
+            egui::RichText::new("调整画布、网格和自动更新策略")
+                .small()
+                .color(egui::Color32::from_rgb(148, 163, 184)),
+        );
         ui.separator();
 
         ui.label("方案名称");
@@ -233,20 +275,44 @@ impl DayframeApp {
     }
 
     fn draw_preview(&mut self, ui: &mut egui::Ui) {
-        ui.heading("预览与网格编辑");
-        ui.label(format!(
-            "{} · {} × {}",
-            self.state.config.profile.profile_name,
-            self.state.config.profile.resolution.width,
-            self.state.config.profile.resolution.height
-        ));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("预览与网格编辑").size(18.0).strong());
+            ui.label(
+                egui::RichText::new("编辑模式")
+                    .small()
+                    .color(egui::Color32::from_rgb(134, 239, 172)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} · {} × {} · {} 个区域",
+                        self.state.config.profile.profile_name,
+                        self.state.config.profile.resolution.width,
+                        self.state.config.profile.resolution.height,
+                        self.state.config.profile.areas.len()
+                    ))
+                    .small()
+                    .color(egui::Color32::from_rgb(148, 163, 184)),
+                );
+            });
+        });
+        ui.label(
+            egui::RichText::new("拖动区域移动位置，拖动右下角调整大小，空白网格可以创建新区域")
+                .small()
+                .color(egui::Color32::from_rgb(148, 163, 184)),
+        );
         ui.add_space(8.0);
 
         let available_size = ui.available_size().max(egui::vec2(240.0, 180.0));
         let (response, painter) =
             ui.allocate_painter(available_size, egui::Sense::click_and_drag());
         let canvas = response.rect;
-        painter.rect_filled(canvas, 8.0, egui::Color32::from_rgb(13, 16, 21));
+        painter.rect_filled(canvas, 12.0, egui::Color32::from_rgb(8, 14, 23));
+        painter.rect_stroke(
+            canvas,
+            12.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(51, 65, 85)),
+        );
         let geometry = GridGeometry::new(
             canvas.width(),
             canvas.height(),
@@ -310,11 +376,22 @@ impl DayframeApp {
             painter.line_segment([rect.right_bottom(), rect.left_bottom()], stroke);
             painter.line_segment([rect.left_bottom(), rect.left_top()], stroke);
             painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
+                egui::pos2(rect.left() + 18.0, rect.top() + 16.0),
+                egui::Align2::LEFT_TOP,
                 &area.title,
-                egui::FontId::proportional(16.0),
+                egui::FontId::proportional(if selected { 18.0 } else { 16.0 }),
                 egui::Color32::WHITE,
+            );
+            painter.text(
+                egui::pos2(rect.left() + 18.0, rect.top() + 43.0),
+                egui::Align2::LEFT_TOP,
+                if area.enabled {
+                    "已启用"
+                } else {
+                    "已停用"
+                },
+                egui::FontId::proportional(12.0),
+                egui::Color32::from_rgb(148, 163, 184),
             );
 
             if selected {
@@ -818,6 +895,7 @@ impl DayframeApp {
         egui::SidePanel::right("area_inspector")
             .default_width(260.0)
             .resizable(true)
+            .frame(editor_panel_frame())
             .show(context, |ui| {
                 self.draw_area_inspector(ui);
                 ui.separator();
@@ -828,6 +906,7 @@ impl DayframeApp {
 
 impl eframe::App for DayframeApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::ui::enforce_visuals(context);
         self.poll_probe(context);
         if context.input(|input| input.key_pressed(egui::Key::Delete)) {
             self.delete_selected();
@@ -841,9 +920,16 @@ impl eframe::App for DayframeApp {
         egui::SidePanel::left("settings")
             .default_width(260.0)
             .resizable(true)
+            .frame(editor_panel_frame())
             .show(context, |ui| self.draw_settings(ui));
         self.draw_area_inspector_panel(context);
-        egui::CentralPanel::default().show(context, |ui| self.draw_preview(ui));
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(11, 18, 29))
+                    .inner_margin(egui::Margin::same(16.0)),
+            )
+            .show(context, |ui| self.draw_preview(ui));
     }
 }
 

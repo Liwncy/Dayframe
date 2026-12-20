@@ -4,8 +4,10 @@ pub mod config;
 pub mod data;
 pub mod layout;
 pub mod logging;
+pub mod paths;
 pub mod render;
 pub mod state;
+pub mod ui;
 pub mod windows;
 
 /// Starts the Dayframe editor window.

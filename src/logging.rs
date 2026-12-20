@@ -1,10 +1,10 @@
 use std::fs;
-use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use directories::ProjectDirs;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
+
+use crate::paths::app_data_dir;
 
 /// Keeps the asynchronous log writer alive for the lifetime of the process.
 pub struct LoggingGuard {
@@ -16,9 +16,7 @@ pub struct LoggingGuard {
 /// The log directory is located below the platform-specific local application
 /// data directory. `RUST_LOG` can be used to override the default filter.
 pub fn initialize() -> Result<LoggingGuard> {
-    let log_directory = ProjectDirs::from("com", "Dayframe", "Dayframe")
-        .map(|project_dirs| project_dirs.data_local_dir().join("logs"))
-        .unwrap_or_else(|| PathBuf::from("logs"));
+    let log_directory = app_data_dir().join("logs");
 
     fs::create_dir_all(&log_directory)
         .with_context(|| format!("create log directory {}", log_directory.display()))?;
