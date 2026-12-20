@@ -1,0 +1,29 @@
+# Rust
+/target/
+*.pdb
+*.dSYM/
+
+# Local build and release output
+/dist/
+/release/
+/output/
+/cache/
+/logs/
+
+# Local application data
+/.dayframe/
+
+# IDE and editor files
+.vscode/*.local
+.idea/
+*.user
+*.suo
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
