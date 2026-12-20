@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without the leading v, for example 0.1.0"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -11,6 +17,8 @@ permissions:
 jobs:
   windows-release:
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ startsWith(github.ref_name, 'v') && github.ref_name || format('v{0}', inputs.version) }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,16 +34,18 @@ jobs:
       - name: Build release packages
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          $version = "${{ env.RELEASE_TAG }}".TrimStart('v')
           ./scripts/package-windows.ps1 -Version $version
       - name: Upload package artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dayframe-${{ github.ref_name }}
+          name: dayframe-${{ env.RELEASE_TAG }}
           path: dist/*
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Dayframe ${{ env.RELEASE_TAG }}
           generate_release_notes: false
           body_path: docs/release-notes-0.1.0.md
           files: dist/*
