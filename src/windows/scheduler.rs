@@ -1,11 +1,16 @@
 use std::path::PathBuf;
 
 #[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::path::Path;
 
 use crate::config::ScheduleSettings;
 
 use super::{explain_access_denied, WindowsIntegrationError};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const DAILY_TASK_NAME: &str = "Dayframe Daily Generate";
 pub const UNLOCK_TASK_NAME: &str = "Dayframe On Unlock Generate";
@@ -193,16 +198,46 @@ fn create_unlock_task(config: &ScheduleConfig) -> Result<(), WindowsIntegrationE
 
 #[cfg(windows)]
 fn delete_task(name: &str) -> Result<(), WindowsIntegrationError> {
+    if !task_exists(name)? {
+        return Ok(());
+    }
+
     match run_schtasks(["/Delete", "/TN", name, "/F"]) {
         Ok(()) => Ok(()),
-        Err(WindowsIntegrationError::Command { stderr, .. })
-            if stderr.to_ascii_lowercase().contains("cannot find")
-                || stderr.to_ascii_lowercase().contains("not found") =>
-        {
+        Err(WindowsIntegrationError::Command { stderr, .. }) if is_missing_task_error(&stderr) => {
             Ok(())
         }
         Err(error) => Err(error),
     }
+}
+
+#[cfg(windows)]
+fn task_exists(name: &str) -> Result<bool, WindowsIntegrationError> {
+    match run_schtasks_output(["/Query", "/TN", name, "/FO", "LIST", "/HRESULT"]) {
+        Ok(_) => Ok(true),
+        Err(WindowsIntegrationError::Command { code, stderr, .. })
+            if is_missing_task_exit_code(code) || is_missing_task_error(&stderr) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn is_missing_task_exit_code(code: Option<i32>) -> bool {
+    code.map(|value| value as u32 == 0x8007_0002)
+        .unwrap_or(false)
+}
+
+fn is_missing_task_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("cannot find")
+        || lower.contains("not found")
+        || lower.contains("no such task")
+        || lower.contains("task does not exist")
+        || lower.contains("0x80070002")
+        || message.contains("找不到")
+        || message.contains("不存在")
 }
 
 #[cfg(windows)]
@@ -212,9 +247,13 @@ fn run_task(name: &str) -> Result<(), WindowsIntegrationError> {
 
 #[cfg(windows)]
 fn task_status(name: &str) -> TaskStatus {
-    let output = std::process::Command::new("schtasks")
-        .args(["/Query", "/TN", name, "/FO", "LIST"])
-        .output();
+    let output = {
+        let mut command = std::process::Command::new("schtasks");
+        command
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["/Query", "/TN", name, "/FO", "LIST"]);
+        command.output()
+    };
     match output {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
@@ -258,15 +297,24 @@ fn task_command(executable: &Path, profile: &str) -> String {
 
 #[cfg(windows)]
 fn run_schtasks<const N: usize>(args: [&str; N]) -> Result<(), WindowsIntegrationError> {
-    let output = std::process::Command::new("schtasks")
-        .args(args)
-        .output()
-        .map_err(|source| WindowsIntegrationError::Io {
-            path: PathBuf::from("schtasks.exe"),
-            source,
-        })?;
+    run_schtasks_output(args).map(|_| ())
+}
+
+#[cfg(windows)]
+fn run_schtasks_output<const N: usize>(
+    args: [&str; N],
+) -> Result<std::process::Output, WindowsIntegrationError> {
+    let output = {
+        let mut command = std::process::Command::new("schtasks");
+        command.creation_flags(CREATE_NO_WINDOW).args(args);
+        command.output()
+    }
+    .map_err(|source| WindowsIntegrationError::Io {
+        path: PathBuf::from("schtasks.exe"),
+        source,
+    })?;
     if output.status.success() {
-        Ok(())
+        Ok(output)
     } else {
         Err(WindowsIntegrationError::Command {
             program: "schtasks.exe".to_owned(),
@@ -304,5 +352,17 @@ mod tests {
     fn rejects_path_like_task_names() {
         assert!(validate_task_name("Dayframe Daily Generate").is_ok());
         assert!(validate_task_name("bad/name").is_err());
+    }
+
+    #[test]
+    fn treats_missing_tasks_as_idempotent_deletes() {
+        assert!(is_missing_task_error(
+            "ERROR: The system cannot find the file specified."
+        ));
+        assert!(is_missing_task_error("Task does not exist"));
+        assert!(is_missing_task_error("找不到指定的任务"));
+        assert!(!is_missing_task_error("ERROR: Access is denied."));
+        assert!(is_missing_task_exit_code(Some(-2_147_024_894)));
+        assert!(!is_missing_task_exit_code(Some(1)));
     }
 }

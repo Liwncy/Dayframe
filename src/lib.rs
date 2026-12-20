@@ -12,11 +12,16 @@ pub mod windows;
 
 /// Starts the Dayframe editor window.
 pub fn run() -> eframe::Result<()> {
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("Dayframe")
+        .with_inner_size([1_200.0, 800.0])
+        .with_min_inner_size([800.0, 600.0]);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+
     let native_options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Dayframe")
-            .with_inner_size([1_200.0, 800.0])
-            .with_min_inner_size([800.0, 600.0]),
+        viewport,
         ..Default::default()
     };
 
@@ -40,4 +45,16 @@ pub fn run() -> eframe::Result<()> {
             )))
         }),
     )
+}
+
+fn window_icon() -> Option<eframe::egui::IconData> {
+    let image = image::load_from_memory(include_bytes!("../assets/dayframe-icon.png"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Some(eframe::egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    })
 }

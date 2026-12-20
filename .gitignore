@@ -5,6 +5,10 @@
 
 # Local build and release output
 /dist/
+!/dist/
+/dist/*
+!/dist/Dayframe-0.1.0-x64-setup.exe
+!/dist/Dayframe-0.1.0-x64-portable.zip
 /release/
 /output/
 /cache/

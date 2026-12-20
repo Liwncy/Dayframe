@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 fn main() {
     let _logging_guard = match dayframe::logging::initialize() {
         Ok(guard) => Some(guard),
