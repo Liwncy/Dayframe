@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+      - name: Run quality checks
+        shell: pwsh
+        run: ./scripts/quality.ps1
+      - name: Build release packages
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          ./scripts/package-windows.ps1 -Version $version
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dayframe-${{ github.ref_name }}
+          path: dist/*
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: false
+          body_path: docs/release-notes-0.1.0.md
+          files: dist/*

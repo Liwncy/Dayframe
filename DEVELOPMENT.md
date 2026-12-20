@@ -10,6 +10,13 @@
 
 使用 `rust-toolchain.toml` 可以让 rustup 自动选择项目工具链。
 
+项目默认构建目标是 `x86_64-pc-windows-msvc`，配置位于 `.cargo/config.toml`。
+Windows x64 发布构建也可以使用：
+
+```powershell
+./scripts/build-windows.ps1
+```
+
 ## 初始化环境
 
 ```powershell
@@ -27,6 +34,40 @@ cargo fmt --all
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --release
 ```
+
+日志默认写入平台本地应用数据目录下的应用 `logs` 子目录，可以通过 `RUST_LOG` 调整日志级别。
+
+## 配置模型
+
+默认方案保存到平台本地应用数据目录下的 `profiles/default.json`。配置读取时会先执行版本迁移，再执行完整校验。保存时会先写入同目录临时文件并刷新文件内容，随后使用原子替换更新目标文件。
+
+配置模块的主要入口如下：
+
+```rust
+use dayframe::config::{export_json, import_json, validate_config};
+
+let profile = import_json("profile.json")?;
+validate_config(&profile)?;
+export_json(&profile, "profile-copy.json")?;
+```
+
+网格编辑器使用 `AreaRect` 保存区域的列、行和跨度。画布交互只修改内存中的 `ConfigState`，保存时再次执行区域边界和重叠校验。选中区域后可以在右侧属性面板编辑标题、启用状态和网格位置，也可以使用 Delete 键删除区域。
+
+## 数据请求和缓存
+
+数据层使用 `reqwest` 配合 Rustls，只接受 HTTP 和 HTTPS。单次请求默认超时 20 秒，默认重试 3 次。JSON 响应上限为 5 MB，图片响应上限为 20 MB。请求成功后会按 URL、查询参数和请求头生成缓存键，网络失败时回退到最近一次成功缓存。
+
+接口测试面板在后台线程中运行 Tokio 请求任务，不阻塞编辑器。JSON 路径使用点号格式，例如 `data.weather.temperature`，数组可以使用数字段，例如 `data.items.0.title`。
+
+## 壁纸渲染器
+
+渲染入口是 `RenderModel` 和 `render_to_path`。渲染器先绘制背景，再绘制面板，最后按统一组件布局绘制文字、列表、字段组、进度条和图片。PNG 写入临时文件后替换目标文件，编辑器工具栏中的“生成 PNG”会输出默认壁纸文件。
+
+## Windows 集成
+
+`windows/wallpaper.rs` 使用 `SystemParametersInfoW` 设置桌面壁纸，并通过 Windows 注册表设置填充、适应、拉伸、平铺、居中和跨屏模式。`windows/monitors.rs` 检测主屏尺寸、工作区、DPI 比例和虚拟桌面偏移。首版生成统一壁纸，独立多屏输出留给后续阶段。
+
+计划任务由 `windows/scheduler.rs` 通过 `schtasks.exe` 管理。每日任务执行 `dayframe.exe generate --profile default`，解锁任务监听 Windows 系统事件 4801。后台生成命令会读取默认方案、渲染 PNG 并设置壁纸。
 
 后台生成模式预计使用：
 
@@ -55,7 +96,33 @@ cargo test
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
+第七阶段的完整质量检查可以通过以下命令运行。
+
+MSVC 目标需要在 Visual Studio Developer PowerShell 或 Developer Command Prompt 中运行，确保 `link.exe`、Windows SDK 和 MSVC 库已加入环境。
+
+```powershell
+./scripts/quality.ps1
+```
+
+它会运行格式检查、所有单元和集成测试，以及 Clippy。渲染基准图位于 `tests/baselines/blank-320x200.png`，更新基准图可以运行以下命令。
+
+脚本默认使用 `x86_64-pc-windows-msvc`。如果本机使用其他已安装目标，可以传入 `-Target` 和 `-Toolchain` 参数，发布构建仍以 MSVC 为准。
+
+```powershell
+./scripts/update-render-baselines.ps1
+```
+
+Windows x64 发布包可以通过以下命令生成。
+
+```powershell
+./scripts/package-windows.ps1
+```
+
+脚本总是生成便携 ZIP。检测到 Inno Setup 的 `iscc.exe` 时还会生成安装程序。发布标签采用 `v0.1.0` 形式，GitHub Actions 会运行质量检查并上传 `dist/` 下的包。
+
 涉及渲染的修改需要更新基准图片或说明视觉差异。涉及 Windows API 的修改需要在 Windows 环境完成手工验证。
+
+离线测试通过预置过期缓存并访问本机保留端口验证缓存回退。多屏测试使用带负坐标的合成显示器布局验证虚拟桌面边界，Windows 环境还会查询至少一个真实主屏。
 
 ## 分支和提交
 
