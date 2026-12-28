@@ -32,7 +32,7 @@ fn slider(ui: &mut Ui, name: &str, value: &mut u8) {
 }
 
 impl DayframeApp {
-    fn add(&mut self, mut area: AreaConfig) {
+    pub(super) fn add(&mut self, mut area: AreaConfig) {
         let Some(rect) = templates::placement(&self.state.config.profile, area.rect) else {
             self.state.set_status("没有空位，请缩小或隐藏其他组件");
             return;
@@ -46,7 +46,19 @@ impl DayframeApp {
     }
 
     pub(super) fn library(&mut self, ui: &mut Ui) {
-        heading(ui, "组件库");
+        ui.horizontal(|ui| {
+            if ui.available_width() >= 170. {
+                heading(ui, "组件库");
+            } else {
+                caption(ui, "组件");
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if button(ui, Icon::Layers, "我的组件", Tone::Selected).clicked() {
+                    self.interaction = None;
+                    self.studio = Some(custom::Studio::new(ui.ctx(), None));
+                }
+            });
+        });
         ui.add_space(3.);
         let w = (ui.available_width() - 8.) / 2.;
         let height = (ui.ctx().screen_rect().height() * 0.068).clamp(50., 64.);
@@ -231,6 +243,32 @@ impl DayframeApp {
         divider(ui);
         let widget = &mut area.source.widget;
         match kind {
+            SourceKind::Custom => {
+                if let Some(def) = widget.custom.as_deref() {
+                    heading(ui, &def.name);
+                    caption(
+                        ui,
+                        &format!(
+                            "{} 个元素 · {} × {}",
+                            def.elements.len(),
+                            def.width,
+                            def.height
+                        ),
+                    );
+                    if button(ui, Icon::Layers, "编辑此组件", Tone::Action).clicked() {
+                        self.interaction = None;
+                        let studio =
+                            custom::Studio::new(ui.ctx(), Some((area.id.clone(), def.clone())));
+                        self.studio = Some(studio);
+                    }
+                    caption(ui, "修改只影响当前图层。");
+                    if let Some(api) = &def.api {
+                        divider(ui);
+                        heading(ui, "联网数据");
+                        self.api.controls(ui, api, area.enabled);
+                    }
+                }
+            }
             SourceKind::Weather => self.weather.draw(ui, &mut widget.location, area.enabled),
             SourceKind::Lunar => {
                 ui.checkbox(&mut widget.show_zodiac, "显示生肖");

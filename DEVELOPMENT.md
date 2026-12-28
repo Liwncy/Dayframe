@@ -124,9 +124,31 @@ Windows x64 发布包可以通过以下命令生成。
 
 离线测试通过预置过期缓存并访问本机保留端口验证缓存回退。多屏测试使用带负坐标的合成显示器布局验证虚拟桌面边界，Windows 环境还会查询至少一个真实主屏。
 
-## 下一阶段
+## 自定义组件联网测试
+
+常规测试使用本地 HTTP 服务，覆盖参数与请求头、定时刷新、错误响应、限流、超时、断网缓存和恢复联网。以下两项可选测试会匿名访问外部 HTTPS 接口，分别使用固定的北京坐标和 Dayframe 仓库地址。测试使用临时目录，不读取用户的接口配置。
+
+```powershell
+cargo test --locked --lib live_weather_binding_resolves_nested_fields -- --ignored
+cargo test --locked --lib live_github_example_has_required_fields -- --ignored
+```
+
+GitHub 的匿名请求额度可能被同一网络的其他请求耗尽。遇到 HTTP 403 时检查权限和限流情况，待额度恢复后再试。
+
+## 组件包与示例
 
 [自定义组件开发方案](docs/custom-widgets-plan.md) 记录了可视化编辑、数据绑定与组件包分享的开发顺序、示例数据和验收条件。
+
+需要生成「山间工作台」示例时，可在项目根目录执行以下命令。测试调用正式导出和导入逻辑，检查两次渲染结果逐像素一致。指定 `DAYFRAME_DEMO_DIR` 时额外输出 `.dayframe` 和预览 PNG，默认测试只写入临时目录。
+
+```powershell
+$env:DAYFRAME_DEMO_DIR = Join-Path (Get-Location) 'target\preview'
+cargo test --locked --lib custom_demo_round_trip
+cargo test --locked --lib standalone_demo_round_trip
+Remove-Item Env:DAYFRAME_DEMO_DIR
+```
+
+第二项测试额外输出独立的 `Dayframe-0.3.0-Repo.dfwidget` 和预览 PNG。该包使用项目图标、示例 JSON 和系统默认字体。字体移植测试在临时目录中使用 egui 自带字体，比较源文件移除前后两次渲染结果。
 
 ## 分支和提交
 

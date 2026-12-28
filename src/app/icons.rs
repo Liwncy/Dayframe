@@ -37,6 +37,7 @@ pub enum Icon {
 
 pub fn kind_icon(kind: SourceKind) -> (Icon, Color) {
     match kind {
+        SourceKind::Custom => (Icon::Layers, LILAC),
         SourceKind::Weather => (Icon::Cloud, Color::from_rgb(122, 208, 255)),
         SourceKind::Lunar => (Icon::Moon, Color::from_rgb(255, 204, 126)),
         SourceKind::Holiday => (Icon::Flag, Color::from_rgb(253, 153, 138)),

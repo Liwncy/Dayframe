@@ -10,6 +10,26 @@ fn test_directory(name: &str) -> PathBuf {
 }
 
 #[test]
+fn first_v2_write_preserves_v1_bytes_and_refuses_future_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("default.json");
+    let mut v1 = serde_json::to_value(AppConfig::default()).unwrap();
+    v1["version"] = 1.into();
+    let old = serde_json::to_vec(&v1).unwrap();
+    fs::write(&path, &old).unwrap();
+    let upgraded = load_from_path(&path).unwrap();
+    assert_eq!(upgraded.version, 2);
+    assert_eq!(fs::read(&path).unwrap(), old);
+    save_to_path(&upgraded, &path).unwrap();
+    save_to_path(&upgraded, &path).unwrap();
+    assert_eq!(fs::read(path.with_extension("v1.bak")).unwrap(), old);
+    let future = br#"{"version":500}"#;
+    fs::write(&path, future).unwrap();
+    assert!(save_to_path(&upgraded, &path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), future);
+}
+
+#[test]
 fn default_config_round_trips_through_json() {
     let config = AppConfig::default();
     let json = serde_json::to_string_pretty(&config).expect("default config should serialize");

@@ -1,8 +1,14 @@
 use super::*;
+use crate::app::archive::{filename, options, read_entry, MANIFEST, MAX_MANIFEST};
 use crate::app::templates::{apply, Preset, Theme};
 use crate::config::{CardStyle, Resolution};
 use crate::render::{render_to_image, RenderModel};
+use std::{
+    fs::{self, File},
+    io::{BufReader, Write},
+};
 use tempfile::tempdir;
+use zip::{ZipArchive, ZipWriter};
 
 fn config() -> AppConfig {
     let mut cfg = AppConfig {
@@ -22,6 +28,197 @@ fn background(root: &Path, cfg: &mut AppConfig) {
         .save(&picture)
         .unwrap();
     cfg.appearance.wallpaper = Wallpaper::File(picture);
+}
+
+#[test]
+fn custom_api_settings_are_never_shared_or_activated_by_import() {
+    let folder = tempdir().unwrap();
+    let mut cfg = config();
+    let mut d = crate::config::custom::Definition::example();
+    let mut api = crate::config::api::Binding {
+        url: "https://example.com/secret-endpoint".into(),
+        ..Default::default()
+    };
+    api.headers.insert("X-Auth".into(), "private-header".into());
+    api.query.insert("q".into(), "private-query".into());
+    d.api = Some(api);
+    cfg.areas[0].source.kind = SourceKind::Custom;
+    cfg.areas[0].source.widget.custom = Some(Box::new(d));
+    let saved = store::save(folder.path(), "私有组件", &cfg).unwrap();
+    let bundle = folder.path().join("export.dayframe");
+    export(saved.saved_path().unwrap(), &bundle, true).unwrap();
+    let mut zip = ZipArchive::new(BufReader::new(File::open(&bundle).unwrap())).unwrap();
+    let json = String::from_utf8(read_entry(&mut zip, MANIFEST, MAX_MANIFEST).unwrap()).unwrap();
+    for secret in ["secret-endpoint", "private-header", "private-query"] {
+        assert!(!json.contains(secret));
+    }
+    assert!(json.contains("stargazers_count"));
+    assert!(
+        load_from_path(saved.saved_path().unwrap()).unwrap().areas[0]
+            .source
+            .widget
+            .custom
+            .as_ref()
+            .unwrap()
+            .api
+            .is_some()
+    );
+    let untrusted = folder.path().join("external.dayframe");
+    fixture(&untrusted, cfg.clone(), 1, None);
+    let root = folder.path().join("imported");
+    let name = import(&root, &untrusted).unwrap();
+    let (items, _) = store::load(&root, &cfg);
+    let design = &items
+        .iter()
+        .find(|item| item.name() == name)
+        .unwrap()
+        .design;
+    assert!(crate::data::api::bindings(design).next().is_none());
+}
+
+#[test]
+fn custom_demo_round_trip() {
+    use crate::config::custom::{Bounds, Definition, Element, Kind as ElementKind};
+    use crate::config::AreaRect;
+    let temp = tempdir().unwrap();
+    let mut cfg = AppConfig {
+        resolution: Resolution {
+            width: 1920,
+            height: 1080,
+        },
+        ..Default::default()
+    };
+    apply(&mut cfg, Preset::Forest);
+    let mut stats = Definition::example();
+    stats.id = "repo".into();
+    stats.elements[0].rect = Bounds {
+        x: 136,
+        y: 32,
+        w: 448,
+        h: 76,
+    };
+    let mut logo = Element::new(5, ElementKind::Image);
+    logo.rect = Bounds {
+        x: 48,
+        y: 34,
+        w: 72,
+        h: 72,
+    };
+    logo.image = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/dayframe-icon.png"));
+    stats.elements.push(logo);
+    let mut tasks = Definition::blank();
+    tasks.id = "agenda".into();
+    tasks.name = "今日计划".into();
+    tasks.sample = serde_json::json!({"tasks":["整理本周反馈","绘制组件草图","导出第一张壁纸"]});
+    let mut heading = Element::new(1, ElementKind::Text);
+    heading.text = "今日计划".into();
+    heading.rect = Bounds {
+        x: 48,
+        y: 28,
+        w: 544,
+        h: 70,
+    };
+    heading.size = 54;
+    let mut list = Element::new(2, ElementKind::List);
+    list.path = "tasks".into();
+    list.rect = Bounds {
+        x: 48,
+        y: 108,
+        w: 544,
+        h: 180,
+    };
+    list.size = 42;
+    tasks.elements = vec![heading, list];
+    for (row, def) in [(0, stats), (5, tasks)] {
+        let mut area = crate::app::custom::instance(def);
+        area.id = format!("custom-{row}");
+        area.rect = AreaRect {
+            col: 8,
+            row,
+            col_span: 4,
+            row_span: 3,
+        };
+        cfg.areas.push(area);
+    }
+    let design = store::save(temp.path(), "山间工作台", &cfg).unwrap();
+    let bundle = temp.path().join("Dayframe-0.3.0-Studio.dayframe");
+    assert_eq!(
+        export(design.saved_path().unwrap(), &bundle, true).unwrap(),
+        1
+    );
+    let target = temp.path().join("import");
+    let imported = import(&target, &bundle).unwrap();
+    let (items, warning) = store::load(&target, &cfg);
+    assert!(warning.is_none());
+    let restored = &items
+        .iter()
+        .find(|item| item.name() == imported)
+        .unwrap()
+        .design;
+    let mut model = RenderModel::from_config(restored);
+    model.today = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+    let image = render_to_image(&model).unwrap();
+    let mut reference = RenderModel::from_config(&cfg);
+    reference.today = model.today;
+    assert!(image == render_to_image(&reference).unwrap());
+    // Optional development output, kept outside the user's templates.
+    if let Some(dir) = std::env::var_os("DAYFRAME_DEMO_DIR") {
+        let dir = PathBuf::from(dir);
+        fs::create_dir_all(&dir).unwrap();
+        image.save(dir.join("Dayframe-0.3.0-Studio.png")).unwrap();
+        fs::copy(&bundle, dir.join(bundle.file_name().unwrap())).unwrap();
+    }
+}
+
+#[test]
+fn custom_template_preserves_images_and_accepts_v1_designs() {
+    use crate::config::custom::{Definition, Element, Kind as ElementKind};
+    let source = tempdir().unwrap();
+    let target = tempdir().unwrap();
+    let bundle = target.path().join("card.dayframe");
+    let mut cfg = config();
+    cfg.version = 1;
+    fixture(&bundle, cfg.clone(), 1, None);
+    import(target.path(), &bundle).unwrap();
+    cfg.version = crate::config::CURRENT_CONFIG_VERSION;
+    background(source.path(), &mut cfg);
+    let mut custom = Definition::example();
+    let mut picture = Element::new(5, ElementKind::Image);
+    let Wallpaper::File(file) = std::mem::take(&mut cfg.appearance.wallpaper) else {
+        panic!()
+    };
+    picture.image = Some(file);
+    custom.elements.push(picture);
+    cfg.areas[0].source.kind = SourceKind::Custom;
+    cfg.areas[0].source.widget.custom = Some(Box::new(custom));
+    let saved = store::save(source.path(), "统计看板", &cfg).unwrap();
+    let before = render_to_image(&RenderModel::from_config(&cfg)).unwrap();
+    assert_eq!(
+        export(saved.saved_path().unwrap(), &bundle, true).unwrap(),
+        1
+    );
+    source.close().unwrap();
+    let name = import(target.path(), &bundle).unwrap();
+    let (list, warning) = store::load(target.path(), &cfg);
+    assert!(warning.is_none());
+    let restored = &list
+        .iter()
+        .find(|entry| entry.name() == name)
+        .unwrap()
+        .design;
+    let after = render_to_image(&RenderModel::from_config(restored)).unwrap();
+    assert!(before == after);
+    assert!(restored.areas[0]
+        .source
+        .widget
+        .custom
+        .as_ref()
+        .unwrap()
+        .elements[4]
+        .image
+        .as_ref()
+        .unwrap()
+        .is_file());
 }
 
 #[test]

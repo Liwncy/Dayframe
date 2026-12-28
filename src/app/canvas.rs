@@ -124,8 +124,11 @@ impl DayframeApp {
         if !self.focus {
             self.handle_canvas_input(&response, canvas, geo);
         }
-        self.preview
-            .refresh(&self.state.config.profile, &self.weather.reports);
+        self.preview.refresh_with(
+            &self.state.config.profile,
+            &self.weather.reports,
+            self.api.snapshots(&self.state.config.profile),
+        );
         let p = ui.painter();
         if let Some(tex) = &self.preview.image {
             egui::Image::new(tex).rounding(9.).paint_at(ui, canvas);

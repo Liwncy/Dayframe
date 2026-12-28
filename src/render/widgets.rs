@@ -1,3 +1,4 @@
+mod custom;
 mod daily_cards;
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,21 @@ fn contrast([r, g, b]: [u8; 3]) -> Ink {
 /// The nominal line height of the main text at 100%, in output pixels.
 pub(crate) fn base_size(kind: SourceKind, settings: &WidgetSettings, w: f32, h: f32) -> f32 {
     match kind {
+        SourceKind::Custom => settings.custom.as_deref().map_or(16., |def| {
+            let scale = (w / def.width.max(1) as f32).min(h / def.height.max(1) as f32);
+            def.elements
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.kind,
+                        crate::config::custom::Kind::Text | crate::config::custom::Kind::List
+                    )
+                })
+                .map(|e| e.size)
+                .max()
+                .unwrap_or(36) as f32
+                * scale
+        }),
         SourceKind::Date => (w / 2.65).min(h) * 0.99,
         SourceKind::Calendar => w.min(h) * 0.074,
         SourceKind::Checklist => {
@@ -482,6 +498,20 @@ pub(super) fn draw(
     }
     let title = &area.title;
     match kind {
+        SourceKind::Custom => {
+            if let Some(def) = settings.custom.as_deref() {
+                let data = if def.api.is_some() {
+                    model
+                        .api
+                        .get(&area.id)
+                        .map(|v| v.as_ref())
+                        .unwrap_or(&serde_json::Value::Null)
+                } else {
+                    &def.sample
+                };
+                card.custom(def, data);
+            }
+        }
         SourceKind::Date => card.date(today),
         SourceKind::Calendar => card.calendar(today, settings.show_holidays),
         SourceKind::Lunar => card.almanac(daily::lunar(today, settings.show_zodiac), true),

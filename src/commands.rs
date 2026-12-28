@@ -18,6 +18,7 @@ pub fn generate_and_set_wallpaper(profile: &str) -> Result<()> {
     validate_config(&state.config.profile).context("validate profile")?;
     let mut model = RenderModel::from_config(&state.config.profile);
     model.weather = weather::load(&weather::locations(&state.config.profile), false);
+    model.api = crate::data::api::scheduled(&state.config.profile);
     let output = render_to_path(&model, default_output_path()).context("render wallpaper")?;
     WallpaperManager
         .set_wallpaper(&output, WallpaperMode::Fill)

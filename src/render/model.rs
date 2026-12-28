@@ -154,6 +154,7 @@ pub struct RenderModel {
     /// Ratio of the rendered width to the profile's output width.
     pub pixel_scale: f32,
     pub weather: crate::data::weather::Reports,
+    pub api: crate::data::api::Snapshots,
     pub appearance: Option<Appearance>,
     pub today: chrono::NaiveDate,
     pub resolution: Resolution,
@@ -169,6 +170,7 @@ impl RenderModel {
             resolution,
             pixel_scale: 1.,
             weather: Default::default(),
+            api: Default::default(),
             appearance: None,
             today: chrono::Local::now().date_naive(),
             background: Background::Color(style.background),

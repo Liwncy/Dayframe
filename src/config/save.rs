@@ -11,15 +11,59 @@ pub fn save_to_path(config: &AppConfig, path: impl AsRef<Path>) -> Result<(), Co
     validate_config(config)?;
 
     let path = path.as_ref();
+    // Create a byte-for-byte rollback file on first write of an older profile.
+    // An unreadable or newer file is never silently replaced.
+    match fs::read(path) {
+        Ok(bytes) => {
+            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let old = value
+                .get("version")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let previous = super::migrate::migrate_value(value)?;
+            validate_config(&previous)?;
+            if old < u64::from(super::CURRENT_CONFIG_VERSION) {
+                let backup = path.with_extension(format!("v{old}.bak"));
+                if backup.try_exists().map_err(|source| ConfigError::Read {
+                    path: backup.clone(),
+                    source,
+                })? {
+                    let existing = fs::read(&backup).map_err(|source| ConfigError::Read {
+                        path: backup.clone(),
+                        source,
+                    })?;
+                    if existing != bytes {
+                        let stamp = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos();
+                        write_atomic(&path.with_extension(format!("v{old}.{stamp}.bak")), &bytes)?;
+                    }
+                } else {
+                    write_atomic(&backup, &bytes)?;
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(ConfigError::Read {
+                path: path.to_owned(),
+                source,
+            })
+        }
+    }
+    write_atomic(path, &serde_json::to_vec_pretty(config)?)
+}
+
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|source| ConfigError::CreateDirectory {
         path: parent.to_path_buf(),
         source,
     })?;
 
-    let bytes = serde_json::to_vec_pretty(config)?;
     let temporary_path = temporary_path(path);
-    let write_result = write_temporary_file(&temporary_path, &bytes);
+    let write_result = write_temporary_file(&temporary_path, bytes);
     if let Err(error) = write_result {
         let _ = fs::remove_file(&temporary_path);
         return Err(error);

@@ -1,5 +1,8 @@
+mod archive;
 mod canvas;
 mod center;
+mod custom;
+mod feeds;
 mod font_picker;
 mod icons;
 mod preview;
@@ -67,8 +70,12 @@ pub struct DayframeApp {
     component_style: bool,
     preview: preview::Preview,
     weather: weather_panel::WeatherPanel,
+    api: feeds::Feeds,
+    sync_requested: bool,
+    sync_active: bool,
     logo: egui::TextureHandle,
     center: Option<center::TemplateCenter>,
+    studio: Option<custom::Studio>,
     font_picker: Option<font_picker::FontPicker>,
     design_gallery: bool,
     thumbs: Vec<egui::TextureHandle>,
@@ -153,9 +160,13 @@ impl DayframeApp {
             component_style: false,
             preview: preview::Preview::new(ctx),
             weather: Default::default(),
+            api: Default::default(),
+            sync_requested: false,
+            sync_active: false,
             logo,
             thumbs,
             center: None,
+            studio: None,
             font_picker: None,
             design_gallery,
             saved,
@@ -214,11 +225,23 @@ impl DayframeApp {
             self.state.set_status("正在获取天气，请稍后再生成");
             return;
         }
+        if self.api.waiting(profile) {
+            self.state.set_status("正在获取组件数据，请稍后再生成");
+            return;
+        }
         let mut model = RenderModel::from_config(profile);
+        model.api = self.api.snapshots(profile);
         model.weather = self.weather.reports.clone();
         match render_to_path(&model, default_output_path()) {
             Ok(path) if apply => match WallpaperManager.set_wallpaper(&path, WallpaperMode::Fill) {
-                Ok(_) => self.state.set_status("已更新桌面壁纸"),
+                Ok(_) => {
+                    self.sync_active = self.sync_requested;
+                    self.state.set_status(if self.sync_active {
+                        "已更新桌面壁纸 · 正在同步组件数据"
+                    } else {
+                        "已更新桌面壁纸"
+                    });
+                }
                 Err(e) => self.state.set_status(format!("设置壁纸失败，{e}")),
             },
             Ok(path) => self
@@ -423,6 +446,28 @@ impl DayframeApp {
                 divider(ui);
                 caption(ui, "使用已保存的方案生成新壁纸。");
                 let enabled = s.enabled;
+                if crate::data::api::bindings(&self.state.config.profile)
+                    .next()
+                    .is_some()
+                {
+                    if ui
+                        .checkbox(&mut self.sync_requested, "接口刷新后同步桌面（本次运行）")
+                        .changed()
+                    {
+                        self.sync_active = false;
+                    }
+                    if self.sync_requested {
+                        caption(
+                            ui,
+                            if self.sync_active {
+                                "同步中，修改画布会暂停。"
+                            } else {
+                                "请先点击「设为壁纸」以开始同步。"
+                            },
+                        );
+                    }
+                    divider(ui);
+                }
                 if ui
                     .button(if enabled {
                         "保存并更新计划任务"
@@ -643,6 +688,15 @@ impl eframe::App for DayframeApp {
         let before = self.state.config.profile.clone();
         self.restored = false;
         self.poll_probe(ctx);
+        let changed = self.api.poll(ctx, &self.state.config.profile);
+        if changed
+            && self.sync_active
+            && !self.api.waiting(&self.state.config.profile)
+            && crate::data::api::bindings(&self.state.config.profile)
+                .all(|(_, b)| self.api.report(b).is_some_and(|r| r.data.is_some()))
+        {
+            self.output(true);
+        }
         if let Some(picker) = &mut self.font_picker {
             match picker.show(ctx) {
                 font_picker::Action::Stay => return,
@@ -650,6 +704,48 @@ impl eframe::App for DayframeApp {
                 font_picker::Action::Apply(path) => self.set_font(path),
             }
             self.font_picker = None;
+            ctx.request_repaint();
+        } else if let Some(studio) = &mut self.studio {
+            studio.follow(&self.api);
+            match studio.show(ctx, &self.state.config.profile) {
+                custom::Event::Stay => return,
+                custom::Event::Cancel => {}
+                custom::Event::Apply => {
+                    if let Some((binding, report)) = studio.take_tested() {
+                        self.api.accept(binding, report);
+                    }
+                    if let Some(id) = studio.target.as_deref() {
+                        let def = studio.draft.clone();
+                        if let Some(area) = self
+                            .state
+                            .config
+                            .profile
+                            .areas
+                            .iter_mut()
+                            .find(|a| a.id == id)
+                        {
+                            if area
+                                .source
+                                .widget
+                                .custom
+                                .as_ref()
+                                .is_some_and(|old| old.name == area.title)
+                            {
+                                area.title.clone_from(&def.name);
+                            }
+                            area.source.widget.custom = Some(Box::new(def));
+                            studio.apply_look(area);
+                            self.state.set_status("已更新当前组件 · Ctrl+Z 可撤销");
+                        }
+                    } else {
+                        let area = studio.as_area();
+                        self.add(area);
+                    }
+                    self.component_style = false;
+                }
+            }
+            self.studio = None;
+            self.grouping = false;
             ctx.request_repaint();
         } else if let Some(center) = &mut self.center {
             match center.show(ctx, &self.logo, &mut self.state.config.profile) {
@@ -675,7 +771,11 @@ impl eframe::App for DayframeApp {
                     .iter()
                     .find_map(|file| file.path.clone())
             }) {
-                if templates::package::is_package(&path) {
+                if custom::package::is_package(&path) {
+                    let mut studio = custom::Studio::new(ctx, None);
+                    studio.import_file(ctx, path);
+                    self.studio = Some(studio);
+                } else if templates::package::is_package(&path) {
                     self.open_center(ctx);
                     if let Some(center) = &mut self.center {
                         center.import_file(ctx, path);
@@ -743,6 +843,7 @@ impl eframe::App for DayframeApp {
         }
         let down = ctx.input(|i| i.pointer.primary_down());
         if before != self.state.config.profile {
+            self.sync_active = false;
             let wall = &self.state.config.profile.appearance.wallpaper;
             if before.appearance.wallpaper != *wall && !matches!(wall, Wallpaper::File(_)) {
                 self.design_gallery = canvas::is_design(wall);
