@@ -4,6 +4,45 @@ use crate::config::{
 use crate::render::{png::render_over, RenderModel};
 use image::{Rgba, RgbaImage};
 
+#[test]
+fn narrow_cards_keep_dates_attribution_and_cached_times_intact() {
+    let book = crate::render::text::FontBook::system_default();
+    let fallback = book.font.as_ref().expect("a rendering font");
+    let mono = std::env::var_os("WINDIR")
+        .map(|root| std::path::PathBuf::from(root).join("Fonts/consola.ttf"));
+    for font in [None, mono.as_deref()] {
+        for (w, h) in [(170., 200.), (240., 92.), (560., 195.)] {
+            let mut surface = RgbaImage::new(w as u32, h as u32);
+            let card = super::Card {
+                canvas: &mut surface,
+                font: super::Faces::new(font, fallback),
+                w,
+                h,
+                scale: 1.35,
+                text: super::WHITE,
+                muted: super::WHITE,
+                accent: super::WHITE,
+                on_accent: super::DARK,
+            };
+            let unit = (w / 2.6).min(h);
+            for (line, desired, available) in [
+                ("Open-Meteo", unit * 0.14, w * 0.37),
+                ("缓存  12-28 14:30", unit * 0.147, w * 0.475),
+                ("下一次放假 · 10 月 1 日", unit * 0.181, w * 0.69),
+                ("中秋节还有 123 天", unit * 0.277, w * 0.69),
+                ("-12° / -10°", unit * 0.18, w * 0.31),
+            ] {
+                let fitted = card.fit_size(line, desired, available);
+                assert!(fitted * card.scale >= 2. && fitted <= desired);
+                assert!(card.measure(line, fitted) <= available, "{line}");
+                if card.measure(line, desired) <= available {
+                    assert_eq!(fitted, desired);
+                }
+            }
+        }
+    }
+}
+
 fn profile() -> AppConfig {
     let mut cfg = AppConfig {
         resolution: Resolution {

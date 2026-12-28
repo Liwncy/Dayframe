@@ -174,7 +174,9 @@ impl DayframeApp {
         let Some(i) = selected else {
             super::styling::tabs(ui, &mut self.global_style, ["画布设置", "全局样式"]);
             if self.global_style {
-                super::styling::global(ui, &mut self.state.config.profile.appearance);
+                if super::styling::global(ui, &mut self.state.config.profile.appearance) {
+                    self.font_picker = Some(font_picker::FontPicker::new(ui.ctx(), "全局样式"));
+                }
             } else {
                 self.settings(ui);
             }
@@ -182,7 +184,9 @@ impl DayframeApp {
         };
         super::styling::tabs(ui, &mut self.component_style, ["组件属性", "组件样式"]);
         if self.component_style {
-            super::styling::component(ui, &mut self.state.config.profile, i);
+            if super::styling::component(ui, &mut self.state.config.profile, i) {
+                self.font_picker = Some(font_picker::FontPicker::new(ui.ctx(), "所选组件"));
+            }
             return;
         }
         ui.horizontal(|ui| {

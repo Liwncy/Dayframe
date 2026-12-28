@@ -235,41 +235,37 @@ pub(super) fn font_name(path: Option<&Path>) -> String {
         .into()
 }
 
-fn font_picker(ui: &mut Ui, style: &mut CardStyle) {
-    ui.horizontal(|ui| {
-        let name = font_name(style.font.as_deref());
-        let width = ui.available_width() - 62.;
-        egui::ComboBox::from_id_salt("font")
-            .width(width)
-            .truncate()
-            .selected_text(name)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut style.font, None, "系统默认");
-                for (name, path) in choices() {
-                    if ui
-                        .selectable_label(style.font.as_ref() == Some(path), *name)
-                        .clicked()
-                    {
-                        style.font = Some(path.clone());
+fn font_controls(ui: &mut Ui, style: &mut CardStyle) -> bool {
+    let browse = ui
+        .horizontal(|ui| {
+            let name = font_name(style.font.as_deref());
+            let width = ui.available_width() - 62.;
+            egui::ComboBox::from_id_salt("font")
+                .width(width)
+                .truncate()
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut style.font, None, "系统默认");
+                    for (name, path) in choices() {
+                        if ui
+                            .selectable_label(style.font.as_ref() == Some(path), *name)
+                            .clicked()
+                        {
+                            style.font = Some(path.clone());
+                        }
                     }
-                }
-            });
-        #[cfg(windows)]
-        if ui
-            .button("导入")
-            .on_hover_text("选择本地 TTF、OTF 或 TTC 字体，也可以将文件拖入窗口")
-            .clicked()
-        {
-            if let Some(path) = super::preview::choose_font() {
-                style.font = Some(path);
-            }
-        }
-    });
+                });
+            ui.button("导入")
+                .on_hover_text("选择本地 TTF、OTF 或 TTC 字体，也可以将文件拖入窗口")
+                .clicked()
+        })
+        .inner;
     if let Some(path) = &style.font {
         if fonts::load(path).is_none() {
             ui.colored_label(RED, "字体不可用，已回退到系统默认。请重新选择本地字体。");
         }
     }
+    browse
 }
 
 fn value_slider<T: egui::emath::Numeric>(
@@ -344,11 +340,11 @@ fn edit(
     style: &mut CardStyle,
     local: Option<(&mut Option<u16>, f32, u16)>,
     panel: bool,
-) {
+) -> bool {
     palettes(ui, style);
     divider(ui);
     heading(ui, "字体与字号");
-    font_picker(ui, style);
+    let browse = font_controls(ui, style);
     if let Some((px, base, max_px)) = local {
         let mut fixed = px.is_some();
         if ui.checkbox(&mut fixed, "按像素指定主字号").changed() {
@@ -384,10 +380,11 @@ fn edit(
         });
         value_slider(ui, "底色浓度", &mut style.opacity, 0..=100, "%");
     });
+    browse
 }
 
-pub(super) fn global(ui: &mut Ui, look: &mut Appearance) {
-    edit(ui, &mut look.style, None, true);
+pub(super) fn global(ui: &mut Ui, look: &mut Appearance) -> bool {
+    let browse = edit(ui, &mut look.style, None, true);
     value_slider(ui, "背景压暗", &mut look.dim, 0..=100, "%");
     if ui
         .button("重置全局样式")
@@ -397,9 +394,10 @@ pub(super) fn global(ui: &mut Ui, look: &mut Appearance) {
         look.style = CardStyle::default();
         look.dim = 0;
     }
+    browse
 }
 
-pub(super) fn component(ui: &mut Ui, cfg: &mut AppConfig, index: usize) {
+pub(super) fn component(ui: &mut Ui, cfg: &mut AppConfig, index: usize) -> bool {
     let area = &mut cfg.areas[index];
     let grid = GridGeometry::new(
         cfg.resolution.width as f32,
@@ -429,7 +427,7 @@ pub(super) fn component(ui: &mut Ui, cfg: &mut AppConfig, index: usize) {
     // A local edit starts with a snapshot of the global style; inspecting
     // a component alone must never create an override or dirty the profile.
     let mut local = settings.style.as_deref().unwrap_or(global).clone();
-    edit(
+    let browse = edit(
         ui,
         &mut local,
         Some((&mut settings.font_px, base, max_px)),
@@ -448,6 +446,7 @@ pub(super) fn component(ui: &mut Ui, cfg: &mut AppConfig, index: usize) {
     } else {
         caption(ui, "字号按输出尺寸计算，空间不足时自动缩小或省略。");
     }
+    browse
 }
 
 #[cfg(test)]

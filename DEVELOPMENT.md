@@ -118,11 +118,15 @@ Windows x64 发布包可以通过以下命令生成。
 ./scripts/package-windows.ps1
 ```
 
-脚本总是生成便携 ZIP。检测到 Inno Setup 的 `iscc.exe` 时还会生成安装程序。正式发布使用 `./scripts/package-windows.ps1 -RequireInstaller`，并核对 `dist/` 下的安装包、便携 ZIP 和 SHA-256 校验文件。发布前准备 `docs/release-notes-<版本>.md`。推送 `v0.2.0` 形式的标签后，GitHub Actions 会核对 Cargo 版本、运行质量检查并仅发布这一版的三个文件。
+脚本总是生成便携 ZIP。检测到 Inno Setup 的 `iscc.exe` 时还会生成安装程序。正式发布使用 `./scripts/package-windows.ps1 -RequireInstaller`，并核对 `dist/` 下的安装包、便携 ZIP 和 SHA-256 校验文件。发布前准备 `docs/release-notes-<版本>.md`。推送 `v0.2.1` 形式的标签后，GitHub Actions 会核对 Cargo 版本、运行质量检查并仅发布这一版的三个文件。
 
 涉及渲染的修改需要更新基准图片或说明视觉差异。涉及 Windows API 的修改需要在 Windows 环境完成手工验证。
 
 离线测试通过预置过期缓存并访问本机保留端口验证缓存回退。多屏测试使用带负坐标的合成显示器布局验证虚拟桌面边界，Windows 环境还会查询至少一个真实主屏。
+
+## 下一阶段
+
+[自定义组件开发方案](docs/custom-widgets-plan.md) 记录了可视化编辑、数据绑定与组件包分享的开发顺序、示例数据和验收条件。
 
 ## 分支和提交
 

@@ -17,12 +17,18 @@ pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig, ConfigError> 
 }
 
 pub fn load_or_default(path: impl AsRef<Path>) -> Result<AppConfig, ConfigError> {
-    let path = path.as_ref();
-    if !path.exists() {
-        return Ok(AppConfig::default());
-    }
+    Ok(load_if_present(path.as_ref())?.unwrap_or_default())
+}
 
-    load_from_path(path)
+// A failed read is not a first launch. Decide from the same read that loads the file.
+pub(crate) fn load_if_present(path: &Path) -> Result<Option<AppConfig>, ConfigError> {
+    match load_from_path(path) {
+        Ok(profile) => Ok(Some(profile)),
+        Err(ConfigError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn import_json(path: impl AsRef<Path>) -> Result<AppConfig, ConfigError> {

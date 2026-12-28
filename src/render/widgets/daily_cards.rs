@@ -103,7 +103,7 @@ impl Card<'_> {
         let x = w * 0.075;
         let Some(Report::Ready(v)) = report else {
             self.label(name, x, h * 0.28, u * 0.19, w * 0.85, self.muted);
-            self.label(
+            self.fit_label(
                 if matches!(report, Some(Report::OnApply)) {
                     "应用后更新天气"
                 } else if report.is_none() {
@@ -120,19 +120,27 @@ impl Card<'_> {
             return;
         };
         self.weather_icon(w * 0.825, h * 0.39, u * 0.203, v);
+        let heading = format!("{name} · {}", v.summary());
+        // Keep long city names legible. Only the name may be abbreviated.
+        let size = self.fit_size(&heading, u * 0.19, w * 0.65).max(u * 0.14);
+        let suffix = format!(" · {}", v.summary());
+        let city_width = self
+            .measure(name, size)
+            .min(w * 0.65 - self.measure(&suffix, size));
+        self.label(name, x, h * 0.22, size, city_width, self.text);
         self.label(
-            &format!("{}   ·   {}", name, v.summary()),
-            x,
+            &suffix,
+            x + city_width,
             h * 0.22,
-            u * 0.19,
-            w * 0.62,
+            size,
+            w * 0.65 - city_width + 1.,
             self.text,
         );
         let degrees = format!("{}°", v.temperature);
-        let size = u * 0.425;
-        self.label(&degrees, x, h * 0.56, size, w * 0.37, self.text);
-        let after = x + self.measure(&degrees, size) + u * 0.09;
-        self.label(
+        let size = self.fit_size(&degrees, u * 0.425, w * 0.31);
+        self.label(&degrees, x, h * 0.56, size, w * 0.31, self.text);
+        let after = x + self.measure(&degrees, size) + u * 0.07;
+        self.fit_label(
             &format!("{}° / {}°", v.low, v.high),
             after,
             h * 0.6,
@@ -145,12 +153,16 @@ impl Card<'_> {
         } else {
             format!("{} 更新", v.time.format("%H:%M"))
         };
-        self.label(
+        let source = "Open-Meteo";
+        let source_size = self.fit_size(source, u * 0.14, w * 0.37);
+        let source_width = self.measure(source, source_size);
+        let source_x = w * 0.95 - source_width;
+        self.fit_label(
             &time,
             x,
             h * 0.852,
             u * 0.147,
-            w * 0.56,
+            source_x - x - w * 0.03,
             if v.stale {
                 [255, 201, 128, 255]
             } else {
@@ -158,11 +170,11 @@ impl Card<'_> {
             },
         );
         self.label(
-            "Open-Meteo",
-            w * 0.66,
+            source,
+            source_x,
             h * 0.852,
-            u * 0.14,
-            w * 0.315,
+            source_size,
+            source_width,
             self.muted,
         );
     }
@@ -171,9 +183,10 @@ impl Card<'_> {
         let (w, h) = (self.w, self.h);
         let u = (w / 2.65).min(h);
         let x = w * 0.075;
-        self.label(&info.heading, x, h * 0.278, u * 0.181, w * 0.84, self.muted);
+        let heading = info.heading.replace("   ·   ", " · ");
+        self.fit_label(&heading, x, h * 0.278, u * 0.181, w * 0.69, self.muted);
         let size = if moon { u * 0.315 } else { u * 0.277 };
-        self.label(&info.value, x, h * 0.658, size, w * 0.702, self.text);
+        self.fit_label(&info.value, x, h * 0.658, size, w * 0.69, self.text);
         let (cx, cy, r) = (w * 0.845, h * 0.58, u * 0.17);
         if moon {
             self.moon(cx, cy, r);

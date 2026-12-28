@@ -220,6 +220,29 @@ impl Card<'_> {
         self.font.width(text, size * self.scale)
     }
 
+    // Fixed, short details such as a date or attribution must stay complete.
+    // Measure the same mixed-font runs we paint. Their integer widths can make
+    // a single proportional estimate overshoot, especially with fallback glyphs.
+    fn fit_size(&self, text: &str, size: f32, max: f32) -> f32 {
+        if self.measure(text, size) <= max {
+            return size;
+        }
+        let (mut lo, mut hi) = (0., size);
+        for _ in 0..10 {
+            let mid = (lo + hi) * 0.5;
+            if self.measure(text, mid) <= max {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    fn fit_label(&mut self, text: &str, x: f32, y: f32, size: f32, max: f32, ink: Ink) {
+        self.label(text, x, y, self.fit_size(text, size, max), max, ink);
+    }
+
     fn center(&mut self, text: &str, x: f32, y: f32, size: f32, color: Ink) {
         let w = self.measure(text, size);
         self.label(text, x - w / 2., y, size, w + 2., color);
@@ -251,7 +274,7 @@ impl Card<'_> {
             w,
             self.text,
         );
-        self.label(
+        self.fit_label(
             &line,
             u * 0.045,
             h * 0.41 + u * 0.49,

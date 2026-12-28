@@ -28,11 +28,9 @@ pub(crate) fn supported(path: &Path) -> bool {
     )
 }
 
-pub(crate) fn load(path: &Path) -> Option<FontArc> {
-    static CACHE: OnceLock<Mutex<VecDeque<Entry>>> = OnceLock::new();
-    const LIMIT: u64 = 64 * 1024 * 1024;
-    if !supported(path) || !path.is_absolute() {
-        return None;
+pub(crate) fn local_path(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
     }
     #[cfg(windows)]
     if let Some(std::path::Component::Prefix(p)) = path.components().next() {
@@ -40,8 +38,17 @@ pub(crate) fn load(path: &Path) -> Option<FontArc> {
             p.kind(),
             std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
         ) {
-            return None;
+            return false;
         }
+    }
+    true
+}
+
+pub(crate) fn load(path: &Path) -> Option<FontArc> {
+    static CACHE: OnceLock<Mutex<VecDeque<Entry>>> = OnceLock::new();
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    if !supported(path) || !local_path(path) {
+        return None;
     }
     let metadata = fs::metadata(path).ok()?;
     let size = metadata.len();

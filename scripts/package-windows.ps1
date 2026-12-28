@@ -54,7 +54,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $executable -PathType L
 New-Item -ItemType Directory -Force $dist | Out-Null
 $files = [ordered]@{ "Dayframe.exe" = $executable }
 foreach ($doc in @("README.md", "DEVELOPMENT.md", "SECURITY.md", "CHANGELOG.md", "docs/widgets.md",
-                  "docs/qa-checklist.md", "docs/release-notes-$Version.md")) {
+                  "docs/qa-checklist.md", "docs/custom-widgets-plan.md", "docs/release-notes-$Version.md")) {
     $files[$doc] = Join-Path $root $doc
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

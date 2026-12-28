@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{
-    default_profile_path, load_from_path, load_or_default, profile_path, save_to_path, AppConfig,
-    ConfigError,
+    default_profile_path, load::load_if_present, load_from_path, profile_path, save_to_path,
+    AppConfig, ConfigError,
 };
 
 pub use crate::config::{
@@ -39,6 +39,8 @@ pub struct RuntimeState {
 pub struct ConfigState {
     pub profile: AppConfig,
     pub is_dirty: bool,
+    /// The configured file was missing at startup and has not been saved yet.
+    pub is_new: bool,
     pub path: Option<PathBuf>,
 }
 
@@ -48,14 +50,17 @@ impl ConfigState {
         Ok(Self {
             profile: load_from_path(path)?,
             is_dirty: false,
+            is_new: false,
             path: Some(path.to_path_buf()),
         })
     }
 
     pub fn load_or_default(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         let path = path.as_ref();
+        let profile = load_if_present(path)?;
         Ok(Self {
-            profile: load_or_default(path)?,
+            is_new: profile.is_none(),
+            profile: profile.unwrap_or_default(),
             is_dirty: false,
             path: Some(path.to_path_buf()),
         })
@@ -78,6 +83,7 @@ impl ConfigState {
         let path = path.as_ref();
         save_to_path(&self.profile, path)?;
         self.is_dirty = false;
+        self.is_new = false;
         self.path = Some(path.to_path_buf());
         Ok(())
     }

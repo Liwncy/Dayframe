@@ -1,5 +1,6 @@
 mod canvas;
 mod center;
+mod font_picker;
 mod icons;
 mod preview;
 mod sidebar;
@@ -68,6 +69,7 @@ pub struct DayframeApp {
     weather: weather_panel::WeatherPanel,
     logo: egui::TextureHandle,
     center: Option<center::TemplateCenter>,
+    font_picker: Option<font_picker::FontPicker>,
     design_gallery: bool,
     thumbs: Vec<egui::TextureHandle>,
     saved: AppConfig,
@@ -77,18 +79,44 @@ pub struct DayframeApp {
     restored: bool,
 }
 
+fn prepare_editor(state: &mut AppState) -> (AppConfig, Vec<AppConfig>) {
+    let saved = state.config.profile.clone();
+    let mut undo = Vec::new();
+    if state.config.is_new {
+        templates::apply(&mut state.config.profile, templates::Preset::Today);
+        state.config.mark_dirty();
+        undo.push(saved.clone());
+        state.set_status("已载入「今日速览」 · 选中天气卡片可更换城市");
+    }
+    (saved, undo)
+}
+
+#[derive(Debug, PartialEq)]
+enum HistoryAction {
+    Undo,
+    Redo,
+}
+
+fn history_shortcut(input: &mut egui::InputState) -> Option<HistoryAction> {
+    use egui::Modifiers;
+    // consume_key checks modifiers at key-down, even if Ctrl was released in
+    // this same frame. Match Shift first because egui ignores extra Shift.
+    if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+        || input.consume_key(Modifiers::COMMAND, Key::Y)
+    {
+        Some(HistoryAction::Redo)
+    } else if input.consume_key(Modifiers::COMMAND, Key::Z) {
+        Some(HistoryAction::Undo)
+    } else {
+        None
+    }
+}
+
 impl DayframeApp {
     pub fn new(cc: &eframe::CreationContext<'_>, mut state: AppState) -> Self {
         let ctx = &cc.egui_ctx;
         crate::ui::configure_context(ctx);
-        let saved = state.config.profile.clone();
-        let mut undo = Vec::new();
-        if saved == AppConfig::default() {
-            templates::apply(&mut state.config.profile, templates::Preset::Today);
-            state.config.mark_dirty();
-            undo.push(saved.clone());
-            state.set_status("已载入「今日速览」 · 选中天气卡片可更换城市");
-        }
+        let (saved, undo) = prepare_editor(&mut state);
         state.editor.show_grid = false;
         let logo = preview::texture(
             ctx,
@@ -128,6 +156,7 @@ impl DayframeApp {
             logo,
             thumbs,
             center: None,
+            font_picker: None,
             design_gallery,
             saved,
             undo,
@@ -154,6 +183,11 @@ impl DayframeApp {
     }
 
     fn save(&mut self) -> bool {
+        if let (None, Some(error)) = (&self.state.config.path, &self.state.runtime.last_error) {
+            self.state
+                .set_status(format!("原方案读取失败，已暂停保存。{error}"));
+            return false;
+        }
         match self.state.config.save() {
             Ok(()) => {
                 self.saved = self.state.config.profile.clone();
@@ -249,7 +283,7 @@ impl DayframeApp {
                         Tone::Subtle
                     },
                 )
-                .on_hover_text("重做  Ctrl+Y")
+                .on_hover_text("重做  Ctrl+Y 或 Ctrl+Shift+Z")
                 .clicked()
                 {
                     self.restore(true);
@@ -348,11 +382,8 @@ impl DayframeApp {
             self.open_center(ctx);
             return;
         }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
-            self.restore(ctx.input(|i| i.modifiers.shift));
-        }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Y)) {
-            self.restore(true);
+        if let Some(action) = ctx.input_mut(history_shortcut) {
+            self.restore(action == HistoryAction::Redo);
         }
         if !self.focus && ctx.input(|i| i.key_pressed(Key::Delete)) {
             self.delete_selected();
@@ -612,7 +643,15 @@ impl eframe::App for DayframeApp {
         let before = self.state.config.profile.clone();
         self.restored = false;
         self.poll_probe(ctx);
-        if let Some(center) = &mut self.center {
+        if let Some(picker) = &mut self.font_picker {
+            match picker.show(ctx) {
+                font_picker::Action::Stay => return,
+                font_picker::Action::Cancel => {}
+                font_picker::Action::Apply(path) => self.set_font(path),
+            }
+            self.font_picker = None;
+            ctx.request_repaint();
+        } else if let Some(center) = &mut self.center {
             match center.show(ctx, &self.logo, &mut self.state.config.profile) {
                 center::Event::Stay => {}
                 event => {
@@ -718,7 +757,9 @@ impl eframe::App for DayframeApp {
                 self.redo.clear();
             }
             self.grouping = down;
-            self.state.config.is_dirty = self.saved != self.state.config.profile;
+            self.state.config.is_dirty = self.state.config.is_new
+                || self.state.config.path.is_none()
+                || self.saved != self.state.config.profile;
             ctx.request_repaint();
         }
         if !down {
@@ -733,4 +774,83 @@ fn parse_key_values(text: &str) -> BTreeMap<String, String> {
         .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
         .filter(|(name, _)| !name.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ConfigState;
+    use egui::Modifiers;
+
+    #[test]
+    fn only_missing_files_start_with_the_today_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("default.json");
+        let open = || AppState {
+            config: ConfigState::load_or_default(&path).unwrap(),
+            ..Default::default()
+        };
+        let mut first = open();
+        let (default, undo) = prepare_editor(&mut first);
+        assert!(first.config.is_dirty);
+        assert_eq!(undo, [AppConfig::default()]);
+        assert!(first
+            .config
+            .profile
+            .areas
+            .iter()
+            .any(|a| a.source.kind == SourceKind::Weather));
+        assert!(!path.exists());
+
+        // A v0.1 profile with no appearance or widget fields is still a saved profile.
+        let mut old = serde_json::to_value(default).unwrap();
+        old.as_object_mut().unwrap().remove("appearance");
+        old["areas"][0]["source"]
+            .as_object_mut()
+            .unwrap()
+            .remove("widget");
+        let bytes = serde_json::to_vec(&old).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let mut loaded = open();
+        let (saved, undo) = prepare_editor(&mut loaded);
+        assert_eq!(saved, AppConfig::default());
+        assert_eq!(loaded.config.profile, saved);
+        assert!(undo.is_empty() && !loaded.config.is_dirty);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        loaded.config.profile.profile_name = "自定义方案".into();
+        loaded.config.save().unwrap();
+        assert!(!loaded.config.is_new);
+        assert_eq!(prepare_editor(&mut open()).0, loaded.config.profile);
+    }
+
+    #[test]
+    fn broken_profiles_are_not_first_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("default.json");
+        std::fs::write(&path, b"{").unwrap();
+        assert!(ConfigState::load_or_default(&path).is_err());
+        assert!(ConfigState::load_or_default(dir.path()).is_err());
+    }
+
+    #[test]
+    fn history_uses_the_keydown_modifiers_not_the_end_of_frame_state() {
+        let cmd = Modifiers::CTRL | Modifiers::COMMAND;
+        for (key, modifiers, action) in [
+            (Key::Z, cmd, Some(HistoryAction::Undo)),
+            (Key::Z, cmd | Modifiers::SHIFT, Some(HistoryAction::Redo)),
+            (Key::Y, cmd, Some(HistoryAction::Redo)),
+            (Key::Z, Modifiers::NONE, None),
+        ] {
+            let mut input = egui::InputState::default();
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            assert_eq!(history_shortcut(&mut input), action);
+            assert_eq!(history_shortcut(&mut input), None);
+        }
+    }
 }

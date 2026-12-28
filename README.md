@@ -4,13 +4,15 @@ Dayframe 是一款 Windows 桌面信息壁纸应用。用户可以布置网格�
 
 项目采用纯 Rust 桌面架构。界面使用 `egui/eframe`，数据请求、缓存、布局、PNG 渲染、Windows 壁纸设置和计划任务全部由 Rust 实现。
 
-## [下载 Windows x64 版](https://github.com/Liwncy/Dayframe/releases/tag/v0.2.0)
+## [下载 Windows x64 版](https://github.com/Liwncy/Dayframe/releases/latest)
 
 选择安装版 `.exe`，或将便携版 `.zip` 解压后运行 `Dayframe.exe`。
 
 ## 项目状态
 
-v0.2.0 在画布上方加入「模板中心」（Ctrl+T）。极简、效率办公、自然风景各有三套模板。点击缩略图看大图，点击「应用」替换画布，按 Ctrl+Z 可撤销。用「保存当前为模板」将自己的设计收进「我的模板」。
+v0.2.1 启动时直接打开已保存的方案，包括旧版的默认方案。只有找不到方案文件时才展示「今日速览」。导入本地字体时可以在应用内浏览、筛选、粘贴路径或拖放文件。
+
+点击画布上方的「模板中心」（Ctrl+T），可查看极简、效率办公、自然风景三类主题，每类各有三套模板。点击缩略图看大图，点击「应用」替换画布，按 Ctrl+Z 可撤销。用「保存当前为模板」将自己的设计收进「我的模板」。
 
 要分享或换电脑，在「我的模板」点开缩略图，选择「导出模板包」。一个 `.dayframe` 文件就能带上布局、样式、本地背景和选定的字体。在另一台电脑上点击「导入模板」或直接把文件拖进 Dayframe，预览后再应用。详见[打包范围和分享注意事项](docs/widgets.md#分享和迁移模板)。
 
@@ -23,7 +25,7 @@ v0.2.0 在画布上方加入「模板中心」（Ctrl+T）。极简、效率办�
 - [需求文档与实施方案](docs/requirements-and-plan.md)
 - [开发指南](DEVELOPMENT.md)
 - [发布前检查清单](docs/qa-checklist.md)
-- [0.2.0 发布说明](docs/release-notes-0.2.0.md)
+- [0.2.1 发布说明](docs/release-notes-0.2.1.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 
@@ -70,7 +72,7 @@ Windows x64 质量检查和发布包可以通过以下命令生成。
 ./scripts/package-windows.ps1
 ```
 
-渲染基准图需要更新时使用 `./scripts/update-render-baselines.ps1`。发布说明位于 [0.2.0 发布说明](docs/release-notes-0.2.0.md)，变更记录位于 [CHANGELOG.md](CHANGELOG.md)。
+渲染基准图需要更新时使用 `./scripts/update-render-baselines.ps1`。查看 [0.2.1 发布说明](docs/release-notes-0.2.1.md)和[变更记录](CHANGELOG.md)。
 
 ## 目录规划
 

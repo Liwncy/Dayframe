@@ -139,11 +139,6 @@ pub fn choose_image() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
-pub fn choose_font() -> Option<std::path::PathBuf> {
-    choose_file("字体文件\0*.ttf;*.otf;*.ttc\0\0")
-}
-
-#[cfg(windows)]
 fn choose_file(pattern: &str) -> Option<std::path::PathBuf> {
     file_dialog(pattern, None).ok().flatten()
 }

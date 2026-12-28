@@ -30,7 +30,10 @@ pub fn run() -> eframe::Result<()> {
         Err(error) => {
             tracing::error!(%error, "failed to load the default profile, using defaults");
             let mut state = state::AppState::default();
-            state.config.path = Some(config::default_profile_path());
+            // Keep the unreadable file intact even if the user presses Ctrl+S.
+            state.config.mark_dirty();
+            state.runtime.last_error = Some(error.to_string());
+            state.set_status(format!("方案读取失败，已暂停保存以保护原文件。{error}"));
             state
         }
     };
