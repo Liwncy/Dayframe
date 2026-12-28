@@ -78,6 +78,23 @@ fn atomic_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
     };
 
+    // std::fs supports long Windows paths, while a raw MoveFileExW call
+    // needs an extended-length path on machines with MAX_PATH enabled.
+    // Resolve the existing directory only. The destination may not exist.
+    let from = std::path::absolute(from)?;
+    let to = std::path::absolute(to)?;
+    let (from, to) = if from.as_os_str().encode_wide().count() >= 260
+        || to.as_os_str().encode_wide().count() >= 260
+    {
+        let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+        let directory = fs::canonicalize(to.parent().ok_or_else(invalid)?)?;
+        (
+            directory.join(from.file_name().ok_or_else(invalid)?),
+            directory.join(to.file_name().ok_or_else(invalid)?),
+        )
+    } else {
+        (from, to)
+    };
     let from: Vec<u16> = from
         .as_os_str()
         .encode_wide()
@@ -121,6 +138,24 @@ mod tests {
         assert_eq!(loaded, config);
         assert!(path.exists());
         let _ = fs::remove_dir_all(directory);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replaces_template_files_beyond_legacy_windows_path_limit() {
+        let root = std::env::temp_dir().join(format!("dayframe-long-{}", std::process::id()));
+        let nested = root.join("a".repeat(100));
+        let folder = nested.join("b".repeat(100));
+        let path = folder.join(format!("{}.json", "f".repeat(64)));
+        let mut cfg = AppConfig::default();
+        save_to_path(&cfg, &path).unwrap();
+        cfg.profile_name = "新模板".into();
+        save_to_path(&cfg, &path).unwrap();
+        assert_eq!(load_from_path(&path).unwrap(), cfg);
+        fs::remove_file(path).unwrap();
+        for dir in [folder, nested, root] {
+            fs::remove_dir(dir).unwrap();
+        }
     }
 
     #[test]

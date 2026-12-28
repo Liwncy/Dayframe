@@ -1,8 +1,10 @@
 pub mod cache;
 pub mod client;
+pub mod daily;
 pub mod image;
 pub mod json_path;
 pub mod probe;
+pub mod weather;
 
 pub use cache::{default_cache_dir, CacheKey, CacheStore};
 pub use client::{

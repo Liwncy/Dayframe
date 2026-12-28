@@ -118,7 +118,7 @@ Windows x64 发布包可以通过以下命令生成。
 ./scripts/package-windows.ps1
 ```
 
-脚本总是生成便携 ZIP。检测到 Inno Setup 的 `iscc.exe` 时还会生成安装程序。发布标签采用 `v0.1.0` 形式，GitHub Actions 会运行质量检查并上传 `dist/` 下的包。
+脚本总是生成便携 ZIP。检测到 Inno Setup 的 `iscc.exe` 时还会生成安装程序。正式发布使用 `./scripts/package-windows.ps1 -RequireInstaller`，并核对 `dist/` 下的安装包、便携 ZIP 和 SHA-256 校验文件。发布前准备 `docs/release-notes-<版本>.md`。推送 `v0.2.0` 形式的标签后，GitHub Actions 会核对 Cargo 版本、运行质量检查并仅发布这一版的三个文件。
 
 涉及渲染的修改需要更新基准图片或说明视觉差异。涉及 Windows API 的修改需要在 Windows 环境完成手工验证。
 

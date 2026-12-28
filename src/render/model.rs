@@ -1,6 +1,6 @@
 use image::{Rgba, RgbaImage};
 
-use crate::config::{AppConfig, AreaConfig, Resolution};
+use crate::config::{AppConfig, Appearance, AreaConfig, Resolution, SourceKind, WidgetSettings};
 use crate::layout::grid::{GridGeometry, PixelRect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +126,7 @@ pub struct ImageComponent {
 
 #[derive(Debug, Clone)]
 pub enum RenderComponent {
+    Widget(SourceKind, WidgetSettings),
     Text(TextComponent),
     List(ListComponent),
     FieldGroup(FieldGroupComponent),
@@ -150,6 +151,11 @@ pub enum Background {
 
 #[derive(Debug, Clone)]
 pub struct RenderModel {
+    /// Ratio of the rendered width to the profile's output width.
+    pub pixel_scale: f32,
+    pub weather: crate::data::weather::Reports,
+    pub appearance: Option<Appearance>,
+    pub today: chrono::NaiveDate,
     pub resolution: Resolution,
     pub background: Background,
     pub style: RenderStyle,
@@ -161,6 +167,10 @@ impl RenderModel {
         let style = RenderStyle::default();
         Self {
             resolution,
+            pixel_scale: 1.,
+            weather: Default::default(),
+            appearance: None,
+            today: chrono::Local::now().date_naive(),
             background: Background::Color(style.background),
             style,
             areas: Vec::new(),
@@ -168,13 +178,19 @@ impl RenderModel {
     }
 
     pub fn from_config(config: &AppConfig) -> Self {
+        Self::at_size(config, config.resolution)
+    }
+
+    pub fn at_size(config: &AppConfig, resolution: Resolution) -> Self {
         let geometry = GridGeometry::new(
-            config.resolution.width as f32,
-            config.resolution.height as f32,
+            resolution.width as f32,
+            resolution.height as f32,
             config.resolution,
             config.grid,
         );
-        let mut model = Self::new(config.resolution);
+        let mut model = Self::new(resolution);
+        model.pixel_scale = resolution.width as f32 / config.resolution.width.max(1) as f32;
+        model.appearance = Some(config.appearance.clone());
         model.areas = config
             .areas
             .iter()
@@ -195,13 +211,10 @@ impl RenderArea {
             title: config.title.clone(),
             rect,
             enabled: config.enabled,
-            components: vec![RenderComponent::Text(TextComponent {
-                text: config.title.clone(),
-                font_size: 30.0,
-                color: RenderColor::WHITE,
-                align: TextAlign::Left,
-                max_lines: 2,
-            })],
+            components: vec![RenderComponent::Widget(
+                config.source.kind,
+                config.source.widget.clone(),
+            )],
         }
     }
 }

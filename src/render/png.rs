@@ -16,12 +16,39 @@ use super::RenderError;
 use crate::paths::app_data_dir;
 
 pub fn render_to_image(model: &RenderModel) -> Result<RgbaImage, RenderError> {
-    let mut canvas = RgbaImage::new(model.resolution.width, model.resolution.height);
-    draw_background(&mut canvas, &model.background, model.style.background);
+    let canvas = if let Some(appearance) = &model.appearance {
+        super::scene::background(&appearance.wallpaper, model.resolution)?
+    } else {
+        let mut canvas = RgbaImage::new(model.resolution.width, model.resolution.height);
+        draw_background(&mut canvas, &model.background, model.style.background);
+        canvas
+    };
+    render_over(model, canvas)
+}
+
+pub(crate) fn render_over(
+    model: &RenderModel,
+    mut canvas: RgbaImage,
+) -> Result<RgbaImage, RenderError> {
+    let appearance = model.appearance.clone().unwrap_or_default();
+    if appearance.dim > 0 {
+        let brightness = 100u16.saturating_sub(appearance.dim as u16);
+        for p in canvas.pixels_mut() {
+            for c in &mut p.0[..3] {
+                *c = (*c as u16 * brightness / 100) as u8;
+            }
+        }
+    }
     let fonts = FontBook::system_default();
 
     for area in model.enabled_areas() {
-        draw_panel(&mut canvas, area.rect, &model.style)?;
+        if !area
+            .components
+            .iter()
+            .any(|component| matches!(component, RenderComponent::Widget(..)))
+        {
+            draw_panel(&mut canvas, area.rect, &model.style)?;
+        }
         let rects = component_rects(
             area.rect,
             &area.components,
@@ -30,6 +57,19 @@ pub fn render_to_image(model: &RenderModel) -> Result<RgbaImage, RenderError> {
         );
         for (component, rect) in area.components.iter().zip(rects) {
             match component {
+                RenderComponent::Widget(kind, settings) => {
+                    if let Some(font) = &fonts.font {
+                        super::widgets::draw(
+                            &mut canvas,
+                            area,
+                            *kind,
+                            settings,
+                            font,
+                            &appearance,
+                            model,
+                        );
+                    }
+                }
                 RenderComponent::Text(component) => fonts.draw_text(&mut canvas, rect, component),
                 RenderComponent::List(component) => fonts.draw_list(&mut canvas, rect, component),
                 RenderComponent::FieldGroup(component) => {
@@ -98,11 +138,9 @@ fn draw_progress(
         (rect.height * 0.3).round().max(1.0) as u32,
     );
     draw_filled_rect_mut(canvas, track, component.track_color.to_rgba());
-    let fill = Rect::at(track.left(), track.top()).of_size(
-        (track.width() as f32 * ratio).round() as u32,
-        track.height(),
-    );
-    if fill.width() > 0 {
+    let width = (track.width() as f32 * ratio).round() as u32;
+    if width > 0 {
+        let fill = Rect::at(track.left(), track.top()).of_size(width, track.height());
         draw_filled_rect_mut(canvas, fill, component.color.to_rgba());
     }
     let label = if component.show_percent {

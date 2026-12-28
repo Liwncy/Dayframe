@@ -1,28 +1,30 @@
+mod canvas;
+mod center;
+mod icons;
+mod preview;
+mod sidebar;
+mod styling;
+mod templates;
+mod weather_panel;
+
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+use crate::config::{AppConfig, Resolution, Wallpaper};
+use crate::ui::*;
 use eframe::egui;
-use tracing::info;
+use egui::{vec2, Align, Key, Layout, RichText, Ui};
+use icons::{button, Icon, Tone};
 
 use crate::config::{validate_config, AreaConfig, AreaRect, SourceKind};
 use crate::data::client::{FetchRequest, HttpClient};
 use crate::data::json_path::{format_value, get_path};
 use crate::data::probe::{probe, ProbeResult};
-use crate::layout::geometry::{move_rect, rect_from_drag, resize_rect};
-use crate::layout::grid::{GridGeometry, PixelRect};
 use crate::render::{default_output_path, render_to_path, RenderModel};
 use crate::state::AppState;
 use crate::windows::scheduler::{ScheduleConfig, TaskScheduler};
 use crate::windows::wallpaper::{WallpaperManager, WallpaperMode};
-
-const RESIZE_HANDLE_SIZE: f32 = 14.0;
-
-fn editor_panel_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(egui::Color32::from_rgb(15, 23, 34))
-        .inner_margin(egui::Margin::same(16.0))
-}
 
 #[derive(Debug, Clone)]
 enum CanvasInteraction {
@@ -57,500 +59,368 @@ pub struct DayframeApp {
     state: AppState,
     interaction: Option<CanvasInteraction>,
     probe: ApiProbeState,
+    probe_open: bool,
+    schedule_open: bool,
+    focus: bool,
+    global_style: bool,
+    component_style: bool,
+    preview: preview::Preview,
+    weather: weather_panel::WeatherPanel,
+    logo: egui::TextureHandle,
+    center: Option<center::TemplateCenter>,
+    design_gallery: bool,
+    thumbs: Vec<egui::TextureHandle>,
+    saved: AppConfig,
+    undo: Vec<AppConfig>,
+    redo: Vec<AppConfig>,
+    grouping: bool,
+    restored: bool,
 }
 
 impl DayframeApp {
-    pub fn new(creation_context: &eframe::CreationContext<'_>, state: AppState) -> Self {
-        crate::ui::configure_context(&creation_context.egui_ctx);
+    pub fn new(cc: &eframe::CreationContext<'_>, mut state: AppState) -> Self {
+        let ctx = &cc.egui_ctx;
+        crate::ui::configure_context(ctx);
+        let saved = state.config.profile.clone();
+        let mut undo = Vec::new();
+        if saved == AppConfig::default() {
+            templates::apply(&mut state.config.profile, templates::Preset::Today);
+            state.config.mark_dirty();
+            undo.push(saved.clone());
+            state.set_status("已载入「今日速览」 · 选中天气卡片可更换城市");
+        }
+        state.editor.show_grid = false;
+        let logo = preview::texture(
+            ctx,
+            "dayframe",
+            &image::load_from_memory(include_bytes!("../assets/dayframe-icon.png"))
+                .unwrap()
+                .thumbnail(80, 80)
+                .into_rgba8(),
+        );
+        let design_gallery = canvas::is_design(&state.config.profile.appearance.wallpaper);
+        let thumbs = canvas::SCENES
+            .iter()
+            .chain(canvas::DESIGNS.iter())
+            .map(|(wall, _)| {
+                let img = crate::render::scene::background(
+                    wall,
+                    Resolution {
+                        width: 320,
+                        height: 180,
+                    },
+                )
+                .expect("bundled wallpaper");
+                preview::texture(ctx, "thumbnail", &img)
+            })
+            .collect();
         Self {
             state,
             interaction: None,
             probe: ApiProbeState::default(),
+            probe_open: false,
+            schedule_open: false,
+            focus: false,
+            global_style: true,
+            component_style: false,
+            preview: preview::Preview::new(ctx),
+            weather: Default::default(),
+            logo,
+            thumbs,
+            center: None,
+            design_gallery,
+            saved,
+            undo,
+            redo: Vec::new(),
+            grouping: false,
+            restored: false,
         }
     }
 
-    fn draw_toolbar(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::none()
-            .fill(egui::Color32::from_rgb(11, 18, 29))
-            .inner_margin(egui::Margin::symmetric(18.0, 10.0))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Dayframe")
-                            .size(22.0)
-                            .strong()
-                            .color(egui::Color32::from_rgb(241, 245, 249)),
-                    );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("信息壁纸编辑器")
-                            .size(14.0)
-                            .color(egui::Color32::from_rgb(148, 163, 184)),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new(egui::RichText::new("保存").strong()))
-                            .clicked()
-                        {
-                            match self.state.config.save() {
-                                Ok(()) => self.state.set_status("已保存"),
-                                Err(error) => {
-                                    tracing::error!(%error, "failed to save profile");
-                                    self.state.set_status(format!("保存失败，{error}"));
-                                }
-                            }
-                        }
-                        if ui.button("导出 PNG").clicked() {
-                            match validate_config(&self.state.config.profile) {
-                                Ok(()) => {
-                                    let model =
-                                        RenderModel::from_config(&self.state.config.profile);
-                                    match render_to_path(&model, default_output_path()) {
-                                        Ok(path) => self
-                                            .state
-                                            .set_status(format!("PNG 已生成，{}", path.display())),
-                                        Err(error) => {
-                                            tracing::error!(%error, "failed to render PNG");
-                                            self.state.set_status(format!("PNG 生成失败，{error}"));
-                                        }
-                                    }
-                                }
-                                Err(error) => self
-                                    .state
-                                    .set_status(format!("配置无效，无法生成 PNG，{error}")),
-                            }
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("设置壁纸")
-                                        .color(egui::Color32::from_rgb(191, 219, 254))
-                                        .strong(),
-                                )
-                                .fill(egui::Color32::from_rgb(30, 64, 175)),
-                            )
-                            .clicked()
-                        {
-                            match validate_config(&self.state.config.profile) {
-                                Ok(()) => {
-                                    let model =
-                                        RenderModel::from_config(&self.state.config.profile);
-                                    let output_path = default_output_path();
-                                    match render_to_path(&model, &output_path) {
-                                        Ok(path) => match WallpaperManager
-                                            .set_wallpaper(&path, WallpaperMode::Fill)
-                                        {
-                                            Ok(path) => self.state.set_status(format!(
-                                                "壁纸已设置，{}",
-                                                path.display()
-                                            )),
-                                            Err(error) => {
-                                                tracing::error!(%error, "failed to set wallpaper");
-                                                self.state
-                                                    .set_status(format!("设置壁纸失败，{error}"));
-                                            }
-                                        },
-                                        Err(error) => {
-                                            tracing::error!(%error, "failed to render wallpaper");
-                                            self.state.set_status(format!("生成壁纸失败，{error}"));
-                                        }
-                                    }
-                                }
-                                Err(error) => self
-                                    .state
-                                    .set_status(format!("配置无效，无法设置壁纸，{error}")),
-                            }
-                        }
-                        if ui.button("重置示例").clicked() {
-                            self.state.reset_to_defaults();
-                            self.interaction = None;
-                            info!("reset application state to defaults");
-                        }
-                        if self.state.config.is_dirty {
-                            ui.label("未保存");
-                        }
-                        ui.label(&self.state.editor.status_message);
-                    });
-                });
-            });
+    fn restore(&mut self, redo: bool) {
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(config) = from.pop() {
+            to.push(std::mem::replace(&mut self.state.config.profile, config));
+            self.state.editor.selected_area = None;
+            self.interaction = None;
+            self.restored = true;
+            self.state
+                .set_status(if redo { "已重做" } else { "已撤销" });
+        }
     }
 
-    fn draw_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("方案设置").size(18.0).strong());
-        ui.label(
-            egui::RichText::new("调整画布、网格和自动更新策略")
-                .small()
-                .color(egui::Color32::from_rgb(148, 163, 184)),
-        );
-        ui.separator();
-
-        ui.label("方案名称");
-        let mut changed = ui
-            .text_edit_singleline(&mut self.state.config.profile.profile_name)
-            .changed();
-        ui.add_space(8.0);
-
-        ui.label("画布分辨率");
-        ui.horizontal(|ui| {
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.state.config.profile.resolution.width)
-                        .prefix("宽 "),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.state.config.profile.resolution.height)
-                        .prefix("高 "),
-                )
-                .changed();
-        });
-        ui.add_space(8.0);
-
-        ui.label("网格");
-        changed |= ui
-            .add(egui::Slider::new(
-                &mut self.state.config.profile.grid.columns,
-                1..=24,
-            ))
-            .changed();
-        changed |= ui
-            .add(egui::Slider::new(
-                &mut self.state.config.profile.grid.rows,
-                1..=16,
-            ))
-            .changed();
-        changed |= ui
-            .add(egui::Slider::new(
-                &mut self.state.config.profile.grid.gap,
-                0..=80,
-            ))
-            .changed();
-        changed |= ui
-            .add(egui::Slider::new(
-                &mut self.state.config.profile.grid.margin,
-                0..=120,
-            ))
-            .changed();
-
-        ui.separator();
-        ui.checkbox(&mut self.state.editor.show_grid, "显示网格辅助线");
-
-        ui.separator();
-        ui.label("计划任务");
-        changed |= ui
-            .checkbox(
-                &mut self.state.config.profile.schedule.enabled,
-                "启用每日任务",
-            )
-            .changed();
-        ui.horizontal(|ui| {
-            ui.label("时间");
-            changed |= ui
-                .text_edit_singleline(&mut self.state.config.profile.schedule.time)
-                .changed();
-        });
-        changed |= ui
-            .checkbox(
-                &mut self.state.config.profile.schedule.on_unlock,
-                "解锁后补设",
-            )
-            .changed();
-        if ui.button("更新计划任务").clicked() {
-            let schedule = ScheduleConfig::from_settings(
-                &self.state.config.profile.schedule,
-                std::env::current_exe().unwrap_or_else(|_| "dayframe.exe".into()),
-                "default".to_owned(),
-            );
-            match TaskScheduler.create_or_update(&schedule) {
-                Ok(_) => self.state.set_status("计划任务已更新"),
-                Err(error) => self.state.set_status(format!("计划任务更新失败，{error}")),
+    fn save(&mut self) -> bool {
+        match self.state.config.save() {
+            Ok(()) => {
+                self.saved = self.state.config.profile.clone();
+                self.state.set_status("方案已保存");
+                true
+            }
+            Err(e) => {
+                self.state.set_status(format!("保存失败，{e}"));
+                false
             }
         }
+    }
 
-        if changed {
-            self.state.config.mark_dirty();
-            self.state.set_status("有未保存更改");
+    fn output(&mut self, apply: bool) {
+        let profile = &self.state.config.profile;
+        if let Err(e) = validate_config(profile) {
+            self.state.set_status(e.to_string());
+            return;
+        }
+        if crate::data::weather::locations(profile)
+            .iter()
+            .any(|city| !self.weather.reports.contains_key(city))
+        {
+            self.state.set_status("正在获取天气，请稍后再生成");
+            return;
+        }
+        let mut model = RenderModel::from_config(profile);
+        model.weather = self.weather.reports.clone();
+        match render_to_path(&model, default_output_path()) {
+            Ok(path) if apply => match WallpaperManager.set_wallpaper(&path, WallpaperMode::Fill) {
+                Ok(_) => self.state.set_status("已更新桌面壁纸"),
+                Err(e) => self.state.set_status(format!("设置壁纸失败，{e}")),
+            },
+            Ok(path) => self
+                .state
+                .set_status(format!("PNG 已导出到 {}", path.display())),
+            Err(e) => self.state.set_status(format!("生成失败，{e}")),
         }
     }
 
-    fn draw_preview(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("预览与网格编辑").size(18.0).strong());
-            ui.label(
-                egui::RichText::new("编辑模式")
-                    .small()
-                    .color(egui::Color32::from_rgb(134, 239, 172)),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let wide = ui.available_width() > 930.;
+        ui.horizontal_centered(|ui| {
+            ui.image((self.logo.id(), vec2(32., 32.)));
+            ui.label(RichText::new("Dayframe").size(21.).strong());
+            if wide {
+                caption(ui, concat!("v", env!("CARGO_PKG_VERSION")));
+            }
+            ui.add_space(6.);
+            ui.separator();
+            ui.add_space(4.);
+            if wide {
+                ui.add_sized(
+                    [140., 32.],
+                    egui::Label::new(
+                        RichText::new(&self.state.config.profile.profile_name).size(15.),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text("在画布设置中修改名称");
+                let dirty = self.state.config.is_dirty;
                 ui.label(
-                    egui::RichText::new(format!(
-                        "{} · {} × {} · {} 个区域",
-                        self.state.config.profile.profile_name,
-                        self.state.config.profile.resolution.width,
-                        self.state.config.profile.resolution.height,
-                        self.state.config.profile.areas.len()
-                    ))
-                    .small()
-                    .color(egui::Color32::from_rgb(148, 163, 184)),
+                    RichText::new(if dirty { "未保存" } else { "已保存" })
+                        .size(12.)
+                        .color(if dirty { LILAC } else { DIM }),
                 );
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if button(ui, Icon::Desktop, "设为壁纸", Tone::Action).clicked() {
+                    self.output(true);
+                }
+                if button(ui, Icon::Download, "导出 PNG", Tone::Plain)
+                    .on_hover_text("将当前画布导出到输出目录 today.png")
+                    .clicked()
+                {
+                    self.output(false);
+                }
+                if button(ui, Icon::Save, "保存", Tone::Plain)
+                    .on_hover_text("保存方案  Ctrl+S")
+                    .clicked()
+                {
+                    self.save();
+                }
+                ui.add_space(4.);
+                ui.separator();
+                if button(
+                    ui,
+                    Icon::Forward,
+                    "",
+                    if self.redo.is_empty() {
+                        Tone::Disabled
+                    } else {
+                        Tone::Subtle
+                    },
+                )
+                .on_hover_text("重做  Ctrl+Y")
+                .clicked()
+                {
+                    self.restore(true);
+                }
+                if button(
+                    ui,
+                    Icon::Back,
+                    "",
+                    if self.undo.is_empty() {
+                        Tone::Disabled
+                    } else {
+                        Tone::Subtle
+                    },
+                )
+                .on_hover_text("撤销  Ctrl+Z")
+                .clicked()
+                {
+                    self.restore(false);
+                }
             });
         });
-        ui.label(
-            egui::RichText::new("拖动区域移动位置，拖动右下角调整大小，空白网格可以创建新区域")
-                .small()
-                .color(egui::Color32::from_rgb(148, 163, 184)),
-        );
-        ui.add_space(8.0);
-
-        let available_size = ui.available_size().max(egui::vec2(240.0, 180.0));
-        let (response, painter) =
-            ui.allocate_painter(available_size, egui::Sense::click_and_drag());
-        let canvas = response.rect;
-        painter.rect_filled(canvas, 12.0, egui::Color32::from_rgb(8, 14, 23));
-        painter.rect_stroke(
-            canvas,
-            12.0,
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(51, 65, 85)),
-        );
-        let geometry = GridGeometry::new(
-            canvas.width(),
-            canvas.height(),
-            self.state.config.profile.resolution,
-            self.state.config.profile.grid,
-        );
-
-        self.handle_canvas_input(&response, canvas, geometry);
-        self.draw_grid(&painter, canvas, geometry);
-        self.draw_areas(&painter, canvas, geometry);
     }
 
-    fn draw_grid(&self, painter: &egui::Painter, canvas: egui::Rect, geometry: GridGeometry) {
-        if !self.state.editor.show_grid {
-            return;
-        }
-
-        let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(55));
-        for column in 0..geometry.grid.columns {
-            for row in 0..geometry.grid.rows {
-                let rect = geometry.area_rect(AreaRect {
-                    col: column,
-                    row,
-                    col_span: 1,
-                    row_span: 1,
-                });
-                let canvas_rect = to_egui_rect(canvas, rect);
-                painter.line_segment([canvas_rect.left_top(), canvas_rect.right_top()], stroke);
-                painter.line_segment([canvas_rect.left_top(), canvas_rect.left_bottom()], stroke);
-            }
-        }
-    }
-
-    fn draw_areas(&self, painter: &egui::Painter, canvas: egui::Rect, geometry: GridGeometry) {
-        let overlaps = crate::layout::collision::find_overlaps(&self.state.config.profile.areas);
-        for area in &self.state.config.profile.areas {
-            let pixel_rect = geometry.area_rect(area.rect);
-            let rect = to_egui_rect(canvas, pixel_rect);
-            let selected = self.state.editor.selected_area.as_deref() == Some(area.id.as_str());
-            let overlapping = overlaps
-                .iter()
-                .any(|(first, second)| first == &area.id || second == &area.id);
-            let fill = if !area.enabled {
-                egui::Color32::from_rgba_unmultiplied(70, 70, 70, 110)
-            } else if overlapping {
-                egui::Color32::from_rgba_unmultiplied(180, 60, 60, 150)
-            } else if selected {
-                egui::Color32::from_rgba_unmultiplied(60, 130, 210, 170)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(50, 90, 130, 130)
-            };
-            painter.rect_filled(rect, 6.0, fill);
-            let stroke_color = if selected {
-                egui::Color32::from_rgb(120, 190, 255)
-            } else {
-                egui::Color32::from_gray(100)
-            };
-            let stroke = egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, stroke_color);
-            painter.line_segment([rect.left_top(), rect.right_top()], stroke);
-            painter.line_segment([rect.right_top(), rect.right_bottom()], stroke);
-            painter.line_segment([rect.right_bottom(), rect.left_bottom()], stroke);
-            painter.line_segment([rect.left_bottom(), rect.left_top()], stroke);
-            painter.text(
-                egui::pos2(rect.left() + 18.0, rect.top() + 16.0),
-                egui::Align2::LEFT_TOP,
-                &area.title,
-                egui::FontId::proportional(if selected { 18.0 } else { 16.0 }),
-                egui::Color32::WHITE,
-            );
-            painter.text(
-                egui::pos2(rect.left() + 18.0, rect.top() + 43.0),
-                egui::Align2::LEFT_TOP,
-                if area.enabled {
-                    "已启用"
-                } else {
-                    "已停用"
-                },
-                egui::FontId::proportional(12.0),
-                egui::Color32::from_rgb(148, 163, 184),
-            );
-
-            if selected {
-                let handle = egui::Rect::from_min_max(
-                    egui::pos2(
-                        rect.right() - RESIZE_HANDLE_SIZE,
-                        rect.bottom() - RESIZE_HANDLE_SIZE,
-                    ),
-                    rect.right_bottom(),
+    fn status(&self, ui: &mut Ui) {
+        let p = &self.state.config.profile;
+        let issue = validate_config(p)
+            .err()
+            .map(|e| e.to_string())
+            .or_else(|| self.preview.error.clone());
+        let color = if issue.is_some() { RED } else { MINT };
+        let msg = issue.as_ref().unwrap_or(&self.state.editor.status_message);
+        ui.horizontal_centered(|ui| {
+            let (dot, _) = ui.allocate_exact_size(vec2(9., 10.), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, color);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                caption(
+                    ui,
+                    &format!("{} × {} px", p.resolution.width, p.resolution.height),
                 );
-                painter.rect_filled(handle, 2.0, egui::Color32::from_rgb(150, 210, 255));
-            }
-        }
-
-        if let Some(CanvasInteraction::Create {
-            start_cell,
-            current_cell,
-        }) = &self.interaction
-        {
-            let preview = geometry.area_rect(rect_from_drag(*start_cell, *current_cell));
-            let rect = to_egui_rect(canvas, preview);
-            painter.rect_filled(
-                rect,
-                6.0,
-                egui::Color32::from_rgba_unmultiplied(100, 180, 255, 80),
-            );
-        }
-    }
-
-    fn draw_area_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.heading("区域属性");
-        ui.separator();
-
-        let selected_id = self.state.editor.selected_area.clone();
-        let Some(selected_id) = selected_id else {
-            ui.label("点击画布中的区域查看属性");
-            self.draw_validation_messages(ui);
-            return;
-        };
-        let Some(index) = self.area_index(&selected_id) else {
-            self.state.editor.selected_area = None;
-            ui.label("当前区域不存在");
-            self.draw_validation_messages(ui);
-            return;
-        };
-
-        let mut changed = false;
-        let mut duplicate = None;
-        let mut delete = false;
-        {
-            let area = &mut self.state.config.profile.areas[index];
-            ui.label(format!("ID  {}", area.id));
-            changed |= ui.text_edit_singleline(&mut area.title).changed();
-            changed |= ui.checkbox(&mut area.enabled, "启用区域").changed();
-            ui.separator();
-            ui.label("网格位置和跨度");
-            ui.horizontal(|ui| {
-                changed |= ui
-                    .add(egui::DragValue::new(&mut area.rect.col).prefix("列 "))
-                    .changed();
-                changed |= ui
-                    .add(egui::DragValue::new(&mut area.rect.row).prefix("行 "))
-                    .changed();
-            });
-            ui.horizontal(|ui| {
-                changed |= ui
-                    .add(egui::DragValue::new(&mut area.rect.col_span).prefix("宽 "))
-                    .changed();
-                changed |= ui
-                    .add(egui::DragValue::new(&mut area.rect.row_span).prefix("高 "))
-                    .changed();
-            });
-            ui.separator();
-            ui.label("数据源");
-            egui::ComboBox::from_id_salt(("source-kind", area.id.as_str()))
-                .selected_text(format!("{:?}", area.source.kind))
-                .show_ui(ui, |ui| {
-                    for kind in [
-                        SourceKind::Empty,
-                        SourceKind::FixedText,
-                        SourceKind::HttpJson,
-                        SourceKind::HttpText,
-                        SourceKind::HttpImage,
-                    ] {
-                        changed |= ui
-                            .selectable_value(&mut area.source.kind, kind, format!("{:?}", kind))
-                            .changed();
-                    }
+                ui.separator();
+                caption(
+                    ui,
+                    &format!(
+                        "{} 个可见组件",
+                        p.areas.iter().filter(|x| x.enabled).count()
+                    ),
+                );
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(msg).size(13.).color(if issue.is_some() {
+                            RED
+                        } else {
+                            DIM
+                        }))
+                        .truncate(),
+                    )
+                    .on_hover_text(msg);
                 });
-            ui.text_edit_singleline(&mut area.source.url);
-            changed |= ui
-                .add(egui::DragValue::new(&mut area.source.timeout_ms).prefix("超时 ms "))
-                .changed();
-            changed |= ui
-                .add(egui::DragValue::new(&mut area.source.retry).prefix("重试 "))
-                .changed();
-            changed |= ui.checkbox(&mut area.source.cache, "启用缓存").changed();
-            ui.horizontal(|ui| {
-                if ui.button("复制区域").clicked() {
-                    duplicate = Some(area.clone());
-                }
-                if ui.button("删除区域").clicked() {
-                    delete = true;
-                }
             });
-        }
-
-        if delete {
-            self.state.config.profile.areas.remove(index);
-            self.state.editor.selected_area = None;
-            self.state.config.mark_dirty();
-            self.state.set_status("区域已删除");
-        } else if let Some(mut duplicate) = duplicate {
-            duplicate.id = self.next_area_id();
-            duplicate.title = format!("{} 副本", duplicate.title);
-            duplicate.rect.col = (duplicate.rect.col + 1).min(
-                self.state
-                    .config
-                    .profile
-                    .grid
-                    .columns
-                    .saturating_sub(duplicate.rect.col_span),
-            );
-            duplicate.rect.row = (duplicate.rect.row + 1).min(
-                self.state
-                    .config
-                    .profile
-                    .grid
-                    .rows
-                    .saturating_sub(duplicate.rect.row_span),
-            );
-            let id = duplicate.id.clone();
-            self.state.config.profile.areas.push(duplicate);
-            self.state.editor.selected_area = Some(id);
-            self.state.config.mark_dirty();
-            self.state.set_status("区域已复制");
-        } else if changed {
-            self.state.config.mark_dirty();
-            self.state.set_status("有未保存更改");
-        }
-
-        self.draw_validation_messages(ui);
+        });
     }
 
-    fn draw_validation_messages(&self, ui: &mut egui::Ui) {
-        if let Err(error) = validate_config(&self.state.config.profile) {
-            ui.separator();
-            ui.colored_label(egui::Color32::from_rgb(255, 170, 100), "配置需要修正");
-            for issue in error.issues.iter().take(6) {
-                ui.label(format!("• {issue}"));
-            }
-            if error.issues.len() > 6 {
-                ui.label(format!("还有 {} 个问题", error.issues.len() - 6));
+    fn open_center(&mut self, ctx: &egui::Context) {
+        self.center = Some(center::TemplateCenter::new(
+            ctx,
+            &self.state.config.profile,
+            &self.weather.reports,
+        ));
+        self.interaction = None;
+        self.grouping = false;
+        self.focus = false;
+        ctx.request_repaint();
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::S)) {
+            self.save();
+        }
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.probe_open || self.schedule_open {
+                self.probe_open = false;
+                self.schedule_open = false;
+            } else if self.focus {
+                self.focus = false;
+            } else {
+                self.state.editor.selected_area = None;
             }
         }
+        if self.probe_open || self.schedule_open {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::T)) {
+            self.open_center(ctx);
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
+            self.restore(ctx.input(|i| i.modifiers.shift));
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Y)) {
+            self.restore(true);
+        }
+        if !self.focus && ctx.input(|i| i.key_pressed(Key::Delete)) {
+            self.delete_selected();
+        }
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        let mut open = self.probe_open;
+        egui::Window::new("接口测试")
+            .open(&mut open)
+            .default_width(420.)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.spacing_mut().text_edit_width = ui.available_width();
+                self.draw_probe_panel(ui);
+            });
+        self.probe_open = open;
+        let mut open = self.schedule_open;
+        egui::Window::new("自动更新")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_min_width(270.);
+                let s = &mut self.state.config.profile.schedule;
+                ui.checkbox(&mut s.enabled, "每天自动更新壁纸");
+                ui.add_enabled_ui(s.enabled, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("更新时间");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.time)
+                                .desired_width(70.)
+                                .hint_text("06:00"),
+                        );
+                    });
+                    ui.checkbox(&mut s.on_unlock, "解锁后补设");
+                });
+                divider(ui);
+                caption(ui, "使用已保存的方案生成新壁纸。");
+                let enabled = s.enabled;
+                if ui
+                    .button(if enabled {
+                        "保存并更新计划任务"
+                    } else {
+                        "保存并删除计划任务"
+                    })
+                    .clicked()
+                    && self.save()
+                {
+                    let schedule = ScheduleConfig::from_settings(
+                        &self.state.config.profile.schedule,
+                        std::env::current_exe().unwrap_or_else(|_| "dayframe.exe".into()),
+                        "default".to_owned(),
+                    );
+                    match TaskScheduler.create_or_update(&schedule) {
+                        Ok(_) => self.state.set_status(if enabled {
+                            "计划任务已更新"
+                        } else {
+                            "计划任务已删除"
+                        }),
+                        Err(e) => self.state.set_status(format!("计划任务更新失败，{e}")),
+                    }
+                }
+            });
+        self.schedule_open = open;
     }
 
     fn draw_probe_panel(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("接口测试", |ui| {
+        ui.vertical(|ui| {
             ui.label("只允许 HTTP 和 HTTPS 请求");
             ui.text_edit_singleline(&mut self.probe.url);
             ui.label("查询参数，每行使用 name=value");
@@ -684,7 +554,7 @@ impl DayframeApp {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 self.probe.receiver = Some(receiver);
-                context.request_repaint();
+                context.request_repaint_after(std::time::Duration::from_millis(120));
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.probe.error = Some("接口测试线程已退出".to_owned());
@@ -693,163 +563,6 @@ impl DayframeApp {
                 context.request_repaint();
             }
         }
-    }
-
-    fn handle_canvas_input(
-        &mut self,
-        response: &egui::Response,
-        canvas: egui::Rect,
-        geometry: GridGeometry,
-    ) {
-        if response.drag_started() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let local = (pointer.x - canvas.left(), pointer.y - canvas.top());
-                if let Some((index, resize)) = self.area_at_pointer(geometry, local) {
-                    let area = &self.state.config.profile.areas[index];
-                    let id = area.id.clone();
-                    let initial = area.rect;
-                    self.state.editor.selected_area = Some(id.clone());
-                    if resize {
-                        self.interaction = Some(CanvasInteraction::Resize {
-                            area_id: id,
-                            initial,
-                        });
-                    } else if let Some(start_cell) = geometry.point_to_cell(local) {
-                        self.interaction = Some(CanvasInteraction::Move {
-                            area_id: id,
-                            start_cell,
-                            initial,
-                        });
-                    }
-                } else if let Some(start_cell) = geometry.point_to_cell(local) {
-                    self.state.editor.selected_area = None;
-                    self.interaction = Some(CanvasInteraction::Create {
-                        start_cell,
-                        current_cell: start_cell,
-                    });
-                }
-            }
-        }
-
-        if response.dragged() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let local = (pointer.x - canvas.left(), pointer.y - canvas.top());
-                self.update_canvas_interaction(geometry, local);
-            }
-        }
-
-        let stopped = response.drag_stopped();
-        if stopped {
-            self.finish_canvas_interaction();
-        } else if response.clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let local = (pointer.x - canvas.left(), pointer.y - canvas.top());
-                self.state.editor.selected_area = self
-                    .area_at_pointer(geometry, local)
-                    .map(|(index, _)| self.state.config.profile.areas[index].id.clone());
-            }
-        }
-    }
-
-    fn update_canvas_interaction(&mut self, geometry: GridGeometry, local: (f32, f32)) {
-        let Some(interaction) = self.interaction.clone() else {
-            return;
-        };
-        match interaction {
-            CanvasInteraction::Move {
-                area_id,
-                start_cell,
-                initial,
-            } => {
-                if let Some(current_cell) = geometry.point_to_cell(local) {
-                    let new_rect = move_rect(
-                        initial,
-                        current_cell.0 as i32 - start_cell.0 as i32,
-                        current_cell.1 as i32 - start_cell.1 as i32,
-                        &geometry.grid,
-                    );
-                    self.set_area_rect(&area_id, new_rect);
-                }
-            }
-            CanvasInteraction::Resize { area_id, initial } => {
-                if let Some(current_cell) = geometry.point_to_cell(local) {
-                    let new_rect =
-                        resize_rect(initial, current_cell.0, current_cell.1, &geometry.grid);
-                    self.set_area_rect(&area_id, new_rect);
-                }
-            }
-            CanvasInteraction::Create { .. } => {
-                if let Some(current_cell) = geometry.point_to_cell(local) {
-                    if let Some(CanvasInteraction::Create {
-                        current_cell: current,
-                        start_cell: _,
-                    }) = self.interaction.as_mut()
-                    {
-                        *current = current_cell;
-                    }
-                }
-            }
-        }
-    }
-
-    fn finish_canvas_interaction(&mut self) {
-        let Some(interaction) = self.interaction.take() else {
-            return;
-        };
-        if let CanvasInteraction::Create {
-            start_cell,
-            current_cell,
-        } = interaction
-        {
-            if start_cell != current_cell {
-                let area = AreaConfig {
-                    id: self.next_area_id(),
-                    title: "新区域".to_owned(),
-                    enabled: true,
-                    rect: rect_from_drag(start_cell, current_cell),
-                    source: crate::config::SourceConfig::default(),
-                };
-                self.state.editor.selected_area = Some(area.id.clone());
-                self.state.config.profile.areas.push(area);
-                self.state.config.mark_dirty();
-                self.state.set_status("区域已创建");
-            }
-        }
-    }
-
-    fn set_area_rect(&mut self, area_id: &str, rect: AreaRect) {
-        let changed = self
-            .state
-            .config
-            .profile
-            .areas
-            .iter_mut()
-            .find(|area| area.id == area_id)
-            .map(|area| {
-                if area.rect == rect {
-                    false
-                } else {
-                    area.rect = rect;
-                    true
-                }
-            })
-            .unwrap_or(false);
-        if changed {
-            self.state.config.mark_dirty();
-            self.state.set_status("有未保存更改");
-        }
-    }
-
-    fn area_at_pointer(&self, geometry: GridGeometry, local: (f32, f32)) -> Option<(usize, bool)> {
-        for (index, area) in self.state.config.profile.areas.iter().enumerate().rev() {
-            let pixel_rect = geometry.area_rect(area.rect);
-            if pixel_rect.contains(local) {
-                let resize = local.0 >= pixel_rect.right() - RESIZE_HANDLE_SIZE
-                    && local.1 >= pixel_rect.bottom() - RESIZE_HANDLE_SIZE;
-                return Some((index, resize));
-            }
-        }
-        None
     }
 
     fn area_index(&self, id: &str) -> Option<usize> {
@@ -887,57 +600,131 @@ impl DayframeApp {
             self.state.config.profile.areas.remove(index);
             self.state.editor.selected_area = None;
             self.state.config.mark_dirty();
-            self.state.set_status("区域已删除");
+            self.state.set_status("组件已删除");
         }
-    }
-
-    fn draw_area_inspector_panel(&mut self, context: &egui::Context) {
-        egui::SidePanel::right("area_inspector")
-            .default_width(260.0)
-            .resizable(true)
-            .frame(editor_panel_frame())
-            .show(context, |ui| {
-                self.draw_area_inspector(ui);
-                ui.separator();
-                self.draw_probe_panel(ui);
-            });
     }
 }
 
 impl eframe::App for DayframeApp {
-    fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
-        crate::ui::enforce_visuals(context);
-        self.poll_probe(context);
-        if context.input(|input| input.key_pressed(egui::Key::Delete)) {
-            self.delete_selected();
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::ui::enforce_visuals(ctx);
+        ctx.request_repaint_after(std::time::Duration::from_secs(30));
+        let before = self.state.config.profile.clone();
+        self.restored = false;
+        self.poll_probe(ctx);
+        if let Some(center) = &mut self.center {
+            match center.show(ctx, &self.logo, &mut self.state.config.profile) {
+                center::Event::Stay => {}
+                event => {
+                    if let center::Event::Applied(name, preview) = event {
+                        self.state.editor.selected_area = None;
+                        self.component_style = false;
+                        self.preview = *preview;
+                        self.state
+                            .set_status(format!("已应用「{name}」 · Ctrl+Z 可撤销"));
+                    }
+                    self.center = None;
+                    ctx.request_repaint();
+                }
+            }
+        } else {
+            self.weather.poll(ctx, &self.state.config.profile);
+            self.shortcuts(ctx);
+            if let Some(path) = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .find_map(|file| file.path.clone())
+            }) {
+                if templates::package::is_package(&path) {
+                    self.open_center(ctx);
+                    if let Some(center) = &mut self.center {
+                        center.import_file(ctx, path);
+                    }
+                } else if crate::render::fonts::supported(&path) {
+                    self.set_font(path);
+                } else {
+                    self.set_image(path);
+                }
+            }
+            egui::TopBottomPanel::top("toolbar")
+                .exact_height(62.)
+                .frame(
+                    egui::Frame::none()
+                        .fill(RAIL)
+                        .inner_margin(egui::Margin::symmetric(18., 0.)),
+                )
+                .show(ctx, |ui| self.toolbar(ui));
+            egui::TopBottomPanel::bottom("status")
+                .exact_height(32.)
+                .frame(
+                    egui::Frame::none()
+                        .fill(RAIL)
+                        .inner_margin(egui::Margin::symmetric(18., 0.)),
+                )
+                .show(ctx, |ui| self.status(ui));
+            if !self.focus {
+                let width = ctx.screen_rect().width();
+                egui::SidePanel::left("library")
+                    .exact_width((width * 0.165).clamp(186., 234.))
+                    .resizable(false)
+                    .frame(side_frame())
+                    .show(ctx, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("library-scroll")
+                            .show(ui, |ui| self.library(ui));
+                    });
+                egui::SidePanel::right("inspector")
+                    .exact_width((width * 0.2).clamp(232., 284.))
+                    .resizable(false)
+                    .frame(side_frame())
+                    .show(ctx, |ui| {
+                        let id = self.state.editor.selected_area.clone();
+                        egui::ScrollArea::vertical()
+                            .id_salt((
+                                "inspector-scroll",
+                                if id.is_some() {
+                                    self.component_style
+                                } else {
+                                    self.global_style
+                                },
+                                id,
+                            ))
+                            .show(ui, |ui| self.inspector(ui));
+                    });
+            }
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::none()
+                        .fill(BG)
+                        .inner_margin(egui::Margin::symmetric(22., 14.)),
+                )
+                .show(ctx, |ui| self.canvas(ui));
+            self.dialogs(ctx);
         }
-        if context.input(|input| input.key_pressed(egui::Key::Escape)) {
-            self.state.editor.selected_area = None;
-            self.interaction = None;
+        let down = ctx.input(|i| i.pointer.primary_down());
+        if before != self.state.config.profile {
+            let wall = &self.state.config.profile.appearance.wallpaper;
+            if before.appearance.wallpaper != *wall && !matches!(wall, Wallpaper::File(_)) {
+                self.design_gallery = canvas::is_design(wall);
+            }
+            if !self.restored {
+                if !self.grouping {
+                    if self.undo.len() >= 64 {
+                        self.undo.remove(0);
+                    }
+                    self.undo.push(before);
+                }
+                self.redo.clear();
+            }
+            self.grouping = down;
+            self.state.config.is_dirty = self.saved != self.state.config.profile;
+            ctx.request_repaint();
         }
-
-        egui::TopBottomPanel::top("toolbar").show(context, |ui| self.draw_toolbar(ui));
-        egui::SidePanel::left("settings")
-            .default_width(260.0)
-            .resizable(true)
-            .frame(editor_panel_frame())
-            .show(context, |ui| self.draw_settings(ui));
-        self.draw_area_inspector_panel(context);
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::none()
-                    .fill(egui::Color32::from_rgb(11, 18, 29))
-                    .inner_margin(egui::Margin::same(16.0)),
-            )
-            .show(context, |ui| self.draw_preview(ui));
+        if !down {
+            self.grouping = false;
+        }
     }
-}
-
-fn to_egui_rect(canvas: egui::Rect, rect: PixelRect) -> egui::Rect {
-    egui::Rect::from_min_size(
-        egui::pos2(canvas.left() + rect.x, canvas.top() + rect.y),
-        egui::vec2(rect.width, rect.height),
-    )
 }
 
 fn parse_key_values(text: &str) -> BTreeMap<String, String> {

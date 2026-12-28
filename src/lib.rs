@@ -14,7 +14,7 @@ pub mod windows;
 pub fn run() -> eframe::Result<()> {
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Dayframe")
-        .with_inner_size([1_200.0, 800.0])
+        .with_inner_size([1_320.0, 790.0])
         .with_min_inner_size([800.0, 600.0]);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);

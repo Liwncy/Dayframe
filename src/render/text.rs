@@ -11,16 +11,21 @@ use super::model::{FieldGroupComponent, ListComponent, TextAlign, TextComponent}
 
 #[derive(Default)]
 pub struct FontBook {
-    font: Option<FontArc>,
+    pub(super) font: Option<FontArc>,
 }
 
 impl FontBook {
     pub fn system_default() -> Self {
-        let font = font_candidates().into_iter().find_map(|path| {
-            fs::read(path)
-                .ok()
-                .and_then(|bytes| FontArc::try_from_vec(bytes).ok())
-        });
+        static FONT: std::sync::OnceLock<Option<FontArc>> = std::sync::OnceLock::new();
+        let font = FONT
+            .get_or_init(|| {
+                font_candidates().into_iter().find_map(|path| {
+                    fs::read(path)
+                        .ok()
+                        .and_then(|bytes| FontArc::try_from_vec(bytes).ok())
+                })
+            })
+            .clone();
         Self { font }
     }
 
@@ -133,6 +138,8 @@ fn font_candidates() -> Vec<PathBuf> {
     if let Ok(windows_directory) = std::env::var("WINDIR") {
         let directory = PathBuf::from(windows_directory).join("Fonts");
         candidates.push(directory.join("msyh.ttc"));
+        candidates.push(directory.join("Deng.ttf"));
+        candidates.push(directory.join("simsun.ttc"));
         candidates.push(directory.join("segoeui.ttf"));
         candidates.push(directory.join("arial.ttf"));
     }

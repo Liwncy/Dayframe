@@ -4,7 +4,17 @@ Dayframe 是一款 Windows 桌面信息壁纸应用。用户可以布置网格�
 
 项目采用纯 Rust 桌面架构。界面使用 `egui/eframe`，数据请求、缓存、布局、PNG 渲染、Windows 壁纸设置和计划任务全部由 Rust 实现。
 
+## [下载 Windows x64 版](https://github.com/Liwncy/Dayframe/releases/tag/v0.2.0)
+
+选择安装版 `.exe`，或将便携版 `.zip` 解压后运行 `Dayframe.exe`。
+
 ## 项目状态
+
+v0.2.0 在画布上方加入「模板中心」（Ctrl+T）。极简、效率办公、自然风景各有三套模板。点击缩略图看大图，点击「应用」替换画布，按 Ctrl+Z 可撤销。用「保存当前为模板」将自己的设计收进「我的模板」。
+
+要分享或换电脑，在「我的模板」点开缩略图，选择「导出模板包」。一个 `.dayframe` 文件就能带上布局、样式、本地背景和选定的字体。在另一台电脑上点击「导入模板」或直接把文件拖进 Dayframe，预览后再应用。详见[打包范围和分享注意事项](docs/widgets.md#分享和迁移模板)。
+
+新增天气、农历、节假日和每日一句。选择「模板中心 → 今日速览」即可同时预览四张卡片，也可以从组件库单独添加。在右侧「全局样式」与「组件样式」中可调整字体、字号、配色与毛玻璃效果。详见[模板中心、个性化设计、组件使用说明与数据来源](docs/widgets.md)。
 
 第七阶段质量和发布流程已经完成，包含配置、离线缓存、渲染基准图和多屏几何测试，以及 Windows x64 便携包和 Inno Setup 安装包脚本。第六阶段 Windows 集成功能支持壁纸设置、显示模式、主屏检测、每日计划任务、解锁后补设和后台 `generate` 命令。数据请求基础支持 HTTP/HTTPS、JSON 路径、接口测试、图片下载、超时重试和缓存回退。网格编辑器支持区域拖拽移动、右下角缩放、选区管理、重叠提示和区域属性编辑。配置基础包含 JSON 读写、版本迁移、原子保存、导入导出和网格参数校验。
 
@@ -13,7 +23,7 @@ Dayframe 是一款 Windows 桌面信息壁纸应用。用户可以布置网格�
 - [需求文档与实施方案](docs/requirements-and-plan.md)
 - [开发指南](DEVELOPMENT.md)
 - [发布前检查清单](docs/qa-checklist.md)
-- [0.1.0 发布说明](docs/release-notes-0.1.0.md)
+- [0.2.0 发布说明](docs/release-notes-0.2.0.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 
@@ -44,7 +54,7 @@ Dayframe 是一款 Windows 桌面信息壁纸应用。用户可以布置网格�
 - `x86_64-pc-windows-msvc` 目标
 - Visual Studio Build Tools 的 MSVC 和 Windows SDK
 
-项目初始化完成后，预计使用以下命令：
+在项目目录中运行以下命令。
 
 ```powershell
 cargo run
@@ -60,7 +70,7 @@ Windows x64 质量检查和发布包可以通过以下命令生成。
 ./scripts/package-windows.ps1
 ```
 
-渲染基准图需要更新时使用 `./scripts/update-render-baselines.ps1`。发布说明位于 [0.1.0 发布说明](docs/release-notes-0.1.0.md)，变更记录位于 [CHANGELOG.md](CHANGELOG.md)。
+渲染基准图需要更新时使用 `./scripts/update-render-baselines.ps1`。发布说明位于 [0.2.0 发布说明](docs/release-notes-0.2.0.md)，变更记录位于 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 目录规划
 

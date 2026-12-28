@@ -21,35 +21,85 @@ pub fn enforce_visuals(context: &egui::Context) {
     apply_visuals(context);
 }
 
-fn apply_visuals(context: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.override_text_color = Some(egui::Color32::from_rgb(226, 232, 240));
-    visuals.panel_fill = egui::Color32::from_rgb(15, 23, 34);
-    visuals.window_fill = egui::Color32::from_rgb(11, 18, 29);
-    visuals.faint_bg_color = egui::Color32::from_rgb(27, 39, 55);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(8, 14, 23);
-    visuals.code_bg_color = egui::Color32::from_rgb(20, 31, 45);
-    visuals.hyperlink_color = egui::Color32::from_rgb(106, 173, 255);
-    visuals.warn_fg_color = egui::Color32::from_rgb(245, 190, 92);
-    visuals.error_fg_color = egui::Color32::from_rgb(248, 113, 113);
-    visuals.selection.bg_fill = egui::Color32::from_rgb(37, 99, 235);
-    visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(147, 197, 253));
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(30, 41, 59);
-    visuals.widgets.inactive.fg_stroke =
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(203, 213, 225));
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(42, 58, 80);
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(37, 99, 235);
-    visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(20, 30, 44);
-    visuals.widgets.noninteractive.fg_stroke =
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(148, 163, 184));
-    context.set_visuals(visuals.clone());
+use egui::{vec2, Color32 as Color, FontId, RichText, Stroke, Ui};
 
-    let mut style = (*context.style()).clone();
-    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 7.0);
-    style.spacing.interact_size.y = 30.0;
-    style.visuals = visuals;
-    context.set_style(style);
+pub const BG: Color = Color::from_rgb(18, 19, 25);
+pub const RAIL: Color = Color::from_rgb(27, 28, 36);
+pub const TILE: Color = Color::from_rgb(38, 40, 51);
+pub const LINE: Color = Color::from_rgb(51, 53, 66);
+pub const HOVER: Color = Color::from_rgb(53, 55, 71);
+pub const TEXT: Color = Color::from_rgb(238, 239, 248);
+pub const DIM: Color = Color::from_rgb(161, 165, 185);
+pub const LILAC: Color = Color::from_rgb(178, 167, 255);
+pub const ACTIVE: Color = Color::from_rgb(53, 49, 83);
+pub const MINT: Color = Color::from_rgb(112, 216, 190);
+pub const RED: Color = Color::from_rgb(255, 133, 145);
+pub const PRIMARY: Color = Color::from_rgb(109, 91, 232);
+
+fn apply_visuals(context: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.override_text_color = Some(TEXT);
+    v.panel_fill = RAIL;
+    v.window_fill = RAIL;
+    v.faint_bg_color = TILE;
+    v.extreme_bg_color = BG;
+    v.code_bg_color = BG;
+    v.hyperlink_color = LILAC;
+    v.error_fg_color = RED;
+    v.selection.bg_fill = PRIMARY;
+    v.selection.stroke = Stroke::new(1_f32, Color::WHITE);
+    for (widget, fill, border) in [
+        (&mut v.widgets.noninteractive, RAIL, LINE),
+        (&mut v.widgets.inactive, TILE, LINE),
+        (&mut v.widgets.hovered, HOVER, LILAC),
+        (&mut v.widgets.active, ACTIVE, LILAC),
+        (&mut v.widgets.open, ACTIVE, LILAC),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1_f32, border);
+        widget.fg_stroke = Stroke::new(1.4_f32, TEXT);
+        widget.rounding = egui::Rounding::same(6.);
+        widget.expansion = 0.;
+    }
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1_f32, DIM);
+    v.slider_trailing_fill = true;
+    context.style_mut(|s| {
+        s.spacing.item_spacing = vec2(8., 8.);
+        s.spacing.button_padding = vec2(10., 6.);
+        s.spacing.interact_size.y = 30.;
+        s.spacing.combo_width = 105.;
+        s.spacing.slider_width = 98.;
+        s.spacing.text_edit_width = 155.;
+        s.spacing.window_margin = egui::Margin::same(16.);
+        s.visuals = v;
+        s.text_styles
+            .insert(egui::TextStyle::Button, FontId::proportional(14.));
+        s.text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(14.));
+        s.text_styles
+            .insert(egui::TextStyle::Small, FontId::proportional(12.));
+    });
+}
+
+pub fn heading(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).size(16.).strong().color(TEXT));
+}
+
+pub fn caption(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).size(13.).color(DIM));
+}
+
+pub fn divider(ui: &mut Ui) {
+    ui.add_space(5.);
+    ui.separator();
+    ui.add_space(5.);
+}
+
+pub fn side_frame() -> egui::Frame {
+    egui::Frame::none()
+        .fill(RAIL)
+        .inner_margin(egui::Margin::symmetric(16., 18.))
 }
 
 fn install_cjk_fallback(context: &egui::Context) -> bool {
@@ -83,8 +133,8 @@ fn font_candidates() -> Vec<PathBuf> {
     if let Some(windows_directory) = std::env::var_os("WINDIR") {
         let directory = PathBuf::from(windows_directory).join("Fonts");
         candidates.extend([
-            directory.join("Deng.ttf"),
             directory.join("msyh.ttc"),
+            directory.join("Deng.ttf"),
             directory.join("simsun.ttc"),
         ]);
     }

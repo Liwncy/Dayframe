@@ -1,9 +1,12 @@
+pub(crate) mod fonts;
 pub mod image;
 pub mod layout;
 pub mod model;
 pub mod panel;
 pub mod png;
+pub mod scene;
 pub mod text;
+pub(crate) mod widgets;
 
 use std::io;
 use std::path::PathBuf;
@@ -29,6 +32,6 @@ pub enum RenderError {
         source: io::Error,
     },
 
-    #[error("PNG 编码失败: {0}")]
+    #[error("图片处理失败: {0}")]
     Image(#[from] ::image::ImageError),
 }

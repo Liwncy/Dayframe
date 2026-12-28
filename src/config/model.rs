@@ -19,6 +19,8 @@ pub struct AppConfig {
     pub areas: Vec<AreaConfig>,
     #[serde(default)]
     pub schedule: ScheduleSettings,
+    #[serde(default)]
+    pub appearance: Appearance,
 }
 
 impl Default for AppConfig {
@@ -33,6 +35,7 @@ impl Default for AppConfig {
             grid: GridConfig::default(),
             areas: default_areas(),
             schedule: ScheduleSettings::default(),
+            appearance: Appearance::default(),
         }
     }
 }
@@ -91,6 +94,15 @@ pub enum SourceKind {
     #[default]
     Empty,
     FixedText,
+    Date,
+    Calendar,
+    Checklist,
+    Progress,
+    Countdown,
+    Weather,
+    Lunar,
+    Holiday,
+    DailyQuote,
     HttpJson,
     HttpText,
     HttpImage,
@@ -100,6 +112,8 @@ pub enum SourceKind {
 pub struct SourceConfig {
     #[serde(default)]
     pub kind: SourceKind,
+    #[serde(default)]
+    pub widget: WidgetSettings,
     #[serde(default)]
     pub url: String,
     #[serde(default)]
@@ -140,6 +154,7 @@ impl Default for SourceConfig {
     fn default() -> Self {
         Self {
             kind: SourceKind::Empty,
+            widget: WidgetSettings::default(),
             url: String::new(),
             query: BTreeMap::new(),
             headers: BTreeMap::new(),
@@ -148,6 +163,123 @@ impl Default for SourceConfig {
             cache: default_cache_enabled(),
             cache_ttl_minutes: default_cache_ttl_minutes(),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Wallpaper {
+    #[default]
+    Solid,
+    Lake,
+    Forest,
+    Dunes,
+    Paper,
+    Mint,
+    Indigo,
+    Dawn,
+    File(std::path::PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Appearance {
+    pub wallpaper: Wallpaper,
+    pub dim: u8,
+    // Preserve the flat opacity/accent keys of existing profiles.
+    #[serde(flatten)]
+    pub style: CardStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardStyle {
+    pub font: Option<std::path::PathBuf>,
+    pub font_scale: u16,
+    pub text_color: [u8; 3],
+    pub panel_color: [u8; 3],
+    pub opacity: u8,
+    pub accent: [u8; 3],
+    pub glass: bool,
+    pub blur_px: u8,
+}
+
+impl Default for CardStyle {
+    fn default() -> Self {
+        Self {
+            font: None,
+            font_scale: 100,
+            text_color: [255, 255, 255],
+            panel_color: [12, 16, 36],
+            opacity: 62,
+            accent: [172, 196, 255],
+            glass: false,
+            blur_px: 24,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetSettings {
+    pub panel: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<Box<CardStyle>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_px: Option<u16>,
+    pub text: String,
+    pub target_date: String,
+    pub year_progress: bool,
+    pub percent: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<WeatherLocation>,
+    pub quote_offset: u32,
+    pub show_zodiac: bool,
+    pub show_holidays: bool,
+}
+
+impl Default for WidgetSettings {
+    fn default() -> Self {
+        Self {
+            panel: true,
+            style: None,
+            font_px: None,
+            text: String::new(),
+            target_date: String::new(),
+            year_progress: false,
+            percent: 65,
+            location: None,
+            quote_offset: 0,
+            show_zodiac: true,
+            show_holidays: false,
+        }
+    }
+}
+
+/// City centre in ten-thousandths of a degree. The weather response is
+/// transient and never becomes part of the profile or undo history.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct WeatherLocation {
+    pub name: String,
+    pub latitude_e4: i32,
+    pub longitude_e4: i32,
+}
+
+impl Default for WeatherLocation {
+    fn default() -> Self {
+        Self {
+            name: "北京".into(),
+            latitude_e4: 399075,
+            longitude_e4: 1163972,
+        }
+    }
+}
+
+impl WeatherLocation {
+    pub fn is_valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.chars().count() <= 100
+            && (-900000..=900000).contains(&self.latitude_e4)
+            && (-1800000..=1800000).contains(&self.longitude_e4)
     }
 }
 

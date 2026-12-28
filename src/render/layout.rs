@@ -29,6 +29,7 @@ pub fn component_rects(
 
 fn component_height(component: &RenderComponent) -> f32 {
     match component {
+        RenderComponent::Widget(..) => 0.0, // Fills its grid area, including padding.
         RenderComponent::Text(component) => {
             component.font_size * component.max_lines.max(1) as f32 * 1.35
         }

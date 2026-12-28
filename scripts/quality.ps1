@@ -25,9 +25,9 @@ Write-Host "Checking Rust formatting..."
 Invoke-CargoChecked @("fmt", "--all", "--", "--check")
 
 Write-Host "Running unit and integration tests..."
-Invoke-CargoChecked @("test", "--target", $Target, "--all-targets", "--all-features")
+Invoke-CargoChecked @("test", "--locked", "--target", $Target, "--all-targets", "--all-features")
 
 Write-Host "Running Clippy..."
-Invoke-CargoChecked @("clippy", "--target", $Target, "--all-targets", "--all-features", "--", "-D", "warnings")
+Invoke-CargoChecked @("clippy", "--locked", "--target", $Target, "--all-targets", "--all-features", "--", "-D", "warnings")
 
 Write-Host "Quality checks passed."

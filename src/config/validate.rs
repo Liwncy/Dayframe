@@ -56,6 +56,14 @@ pub fn validate_config(config: &AppConfig) -> Result<(), ValidationError> {
     }
 
     validate_resolution(&config.resolution, &mut issues);
+    validate_style(&config.appearance.style, "全局样式", &mut issues);
+    if config.appearance.dim > 100 {
+        issues.push("背景压暗应在 0 到 100 之间".to_owned());
+    }
+    if matches!(&config.appearance.wallpaper, super::Wallpaper::File(path) if path.as_os_str().is_empty())
+    {
+        issues.push("请选择背景图片".to_owned());
+    }
     validate_grid(&config.grid, &config.resolution)
         .err()
         .into_iter()
@@ -120,6 +128,17 @@ fn validate_resolution(resolution: &Resolution, issues: &mut Vec<String>) {
     }
 }
 
+fn validate_style(style: &super::CardStyle, name: &str, issues: &mut Vec<String>) {
+    if !(60..=160).contains(&style.font_scale) {
+        issues.push(format!("{name} 的字号比例应为 60% 至 160%"));
+    }
+    if style.opacity > 100 || !(1..=80).contains(&style.blur_px) {
+        issues.push(format!(
+            "{name} 的不透明度应为 0 至 100%，模糊半径应为 1 至 80 px"
+        ));
+    }
+}
+
 fn validate_areas(config: &AppConfig, issues: &mut Vec<String>) {
     if config.areas.iter().all(|area| !area.enabled) {
         issues.push("至少需要一个启用区域".to_owned());
@@ -135,6 +154,40 @@ fn validate_areas(config: &AppConfig, issues: &mut Vec<String>) {
 
         if area.title.trim().is_empty() {
             issues.push(format!("区域 {} 的标题不能为空", area.id));
+        }
+        if let Some(style) = &area.source.widget.style {
+            validate_style(style, &area.title, issues);
+        }
+        if area
+            .source
+            .widget
+            .font_px
+            .is_some_and(|px| !(8..=1024).contains(&px))
+        {
+            issues.push(format!("{} 的字号应为 8 至 1024 px", area.title));
+        }
+        if area.source.kind == SourceKind::Weather
+            && area
+                .source
+                .widget
+                .location
+                .as_ref()
+                .is_some_and(|location| !location.is_valid())
+        {
+            issues.push(format!("{} 的城市名称或经纬度无效", area.title));
+        }
+        if area.source.kind == SourceKind::Countdown
+            && area
+                .source
+                .widget
+                .target_date
+                .parse::<chrono::NaiveDate>()
+                .is_err()
+        {
+            issues.push(format!("{} 的目标日期无效，请填写年-月-日", area.title));
+        }
+        if area.source.kind == SourceKind::Progress && area.source.widget.percent > 100 {
+            issues.push(format!("{} 的进度不能超过 100%", area.title));
         }
         if matches!(
             area.source.kind,

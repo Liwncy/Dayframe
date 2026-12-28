@@ -3,7 +3,7 @@
 #define MyAppExeName "Dayframe.exe"
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 
 [Setup]
@@ -28,6 +28,9 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 Source: "..\target\x86_64-pc-windows-msvc\release\dayframe.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\SECURITY.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\widgets.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\release-notes-{#MyAppVersion}.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Dayframe"; Filename: "{app}\{#MyAppExeName}"

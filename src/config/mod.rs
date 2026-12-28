@@ -13,8 +13,9 @@ pub use load::{
     default_profile_path, import_json, load_from_path, load_or_default, parse_json, profile_path,
 };
 pub use model::{
-    AppConfig, AreaConfig, AreaRect, GridConfig, Resolution, ScheduleSettings, SourceConfig,
-    SourceKind, CURRENT_CONFIG_VERSION,
+    AppConfig, Appearance, AreaConfig, AreaRect, CardStyle, GridConfig, Resolution,
+    ScheduleSettings, SourceConfig, SourceKind, Wallpaper, WeatherLocation, WidgetSettings,
+    CURRENT_CONFIG_VERSION,
 };
 pub use save::{export_json, save_to_path};
 pub use validate::{validate_config, validate_grid, ValidationError};
