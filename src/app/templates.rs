@@ -13,6 +13,7 @@ pub const KINDS: [SourceKind; 10] = [
 
 pub fn label(kind: SourceKind) -> &'static str {
     match kind {
+        Custom => "自定义组件",
         Weather => "天气",
         Lunar => "农历",
         Holiday => "节假日",
@@ -37,6 +38,10 @@ pub fn widget(kind: SourceKind) -> AreaConfig {
     };
     let mut title = label(kind);
     let (col_span, row_span) = match kind {
+        Custom => {
+            source.widget.custom = Some(Box::new(crate::config::custom::Definition::example()));
+            (4, 2)
+        }
         Weather => {
             source.widget.location = Some(Default::default());
             (4, 2)

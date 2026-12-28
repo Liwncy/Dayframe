@@ -224,7 +224,7 @@ pub(super) fn font_name(path: Option<&Path>) -> String {
         return "系统默认".into();
     };
     if super::templates::package::is_managed_asset(path) {
-        return embedded_name(path).unwrap_or_else(|| "模板字体".into());
+        return embedded_name(path).unwrap_or_else(|| "随包字体".into());
     }
     choices()
         .iter()

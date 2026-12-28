@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const CURRENT_CONFIG_VERSION: u32 = 1;
+pub const CURRENT_CONFIG_VERSION: u32 = 2;
 pub const MIN_CANVAS_WIDTH: u32 = 800;
 pub const MIN_CANVAS_HEIGHT: u32 = 600;
 pub const MAX_CANVAS_WIDTH: u32 = 7_680;
@@ -103,6 +103,7 @@ pub enum SourceKind {
     Lunar,
     Holiday,
     DailyQuote,
+    Custom,
     HttpJson,
     HttpText,
     HttpImage,
@@ -221,6 +222,8 @@ impl Default for CardStyle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WidgetSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<Box<super::custom::Definition>>,
     pub panel: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<Box<CardStyle>>,
@@ -240,6 +243,7 @@ pub struct WidgetSettings {
 impl Default for WidgetSettings {
     fn default() -> Self {
         Self {
+            custom: None,
             panel: true,
             style: None,
             font_px: None,

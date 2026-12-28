@@ -161,15 +161,42 @@ pub(super) fn sharing(ui: &mut Ui, design: &AppConfig, embed_fonts: &mut bool) -
     }
     caption(ui, "包含组件内容和天气城市。请先检查个人信息。");
     if design.areas.iter().any(|a| {
-        !a.source.url.is_empty() || !a.source.query.is_empty() || !a.source.headers.is_empty()
+        !a.source.url.is_empty()
+            || !a.source.query.is_empty()
+            || !a.source.headers.is_empty()
+            || a.source
+                .widget
+                .custom
+                .as_ref()
+                .is_some_and(|d| d.api.is_some())
     }) {
         ui.colored_label(
             LILAC,
-            "不含接口地址、参数和请求头。接口组件仅保留标题和布局。",
+            "不含接口设置、响应和缓存。自定义组件保留字段路径和示例数据，导入后需重新绑定。",
         );
     }
     ui.add_space(4.);
-    button(ui, Icon::Download, "导出模板包", Tone::Selected).clicked()
+    let custom = design
+        .areas
+        .iter()
+        .any(|a| a.source.widget.custom.is_some());
+    if custom {
+        caption(
+            ui,
+            "包含自定义组件的本地图片和示例 JSON。请确认其中没有隐私信息。",
+        );
+    }
+    button(
+        ui,
+        Icon::Download,
+        if custom {
+            "连同示例数据导出"
+        } else {
+            "导出模板包"
+        },
+        Tone::Selected,
+    )
+    .clicked()
 }
 
 #[cfg(test)]

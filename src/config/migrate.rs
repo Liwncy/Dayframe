@@ -19,6 +19,10 @@ pub fn migrate_value(mut value: Value) -> Result<AppConfig, ConfigError> {
     if version == 0 {
         migrate_v0_to_v1(object);
     }
+    if version < 2 {
+        // Custom widgets are opt-in. No fields change on built-in widgets.
+        object.insert("version".to_owned(), Value::from(2));
+    }
 
     let config = serde_json::from_value(value)?;
     Ok(config)
@@ -58,7 +62,7 @@ fn migrate_v0_to_v1(object: &mut Map<String, Value>) {
         rename_key(grid, "outer_margin", "margin");
     }
 
-    object.insert("version".to_owned(), Value::from(CURRENT_CONFIG_VERSION));
+    object.insert("version".to_owned(), Value::from(1));
 }
 
 fn rename_key(object: &mut Map<String, Value>, old_key: &str, new_key: &str) {

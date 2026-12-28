@@ -128,7 +128,7 @@ fn validate_resolution(resolution: &Resolution, issues: &mut Vec<String>) {
     }
 }
 
-fn validate_style(style: &super::CardStyle, name: &str, issues: &mut Vec<String>) {
+pub(crate) fn validate_style(style: &super::CardStyle, name: &str, issues: &mut Vec<String>) {
     if !(60..=160).contains(&style.font_scale) {
         issues.push(format!("{name} 的字号比例应为 60% 至 160%"));
     }
@@ -165,6 +165,16 @@ fn validate_areas(config: &AppConfig, issues: &mut Vec<String>) {
             .is_some_and(|px| !(8..=1024).contains(&px))
         {
             issues.push(format!("{} 的字号应为 8 至 1024 px", area.title));
+        }
+        match (area.source.kind, area.source.widget.custom.as_deref()) {
+            (SourceKind::Custom, Some(def)) => {
+                if let Err(error) = def.validate() {
+                    issues.push(format!("{} · {error}", area.title));
+                }
+            }
+            (SourceKind::Custom, None) => issues.push(format!("{} 缺少自定义组件", area.title)),
+            (_, Some(_)) => issues.push(format!("{} 的组件类型不匹配", area.title)),
+            _ => {}
         }
         if area.source.kind == SourceKind::Weather
             && area

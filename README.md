@@ -10,7 +10,9 @@ Dayframe 是一款 Windows 桌面信息壁纸应用。用户可以布置网格�
 
 ## 项目状态
 
-v0.2.1 启动时直接打开已保存的方案，包括旧版的默认方案。只有找不到方案文件时才展示「今日速览」。导入本地字体时可以在应用内浏览、筛选、粘贴路径或拖放文件。
+v0.3.0 加入「我的组件」。拖动文字、进度条、列表和本地图片，使用离线 JSON 或[绑定联网 API](docs/widgets.md#联网-api) 填充内容。支持接口测试、字段选择、自动刷新和断网缓存回退。通过[独立组件包](docs/widgets.md#独立组件包)分享单个设计、图片、可选字体和示例数据。
+
+启动时直接打开已保存的方案，包括旧版的默认方案。只有找不到方案文件时才展示「今日速览」。导入本地字体时可以在应用内浏览、筛选、粘贴路径或拖放文件。
 
 点击画布上方的「模板中心」（Ctrl+T），可查看极简、效率办公、自然风景三类主题，每类各有三套模板。点击缩略图看大图，点击「应用」替换画布，按 Ctrl+Z 可撤销。用「保存当前为模板」将自己的设计收进「我的模板」。
 
@@ -25,7 +27,7 @@ v0.2.1 启动时直接打开已保存的方案，包括旧版的默认方案。�
 - [需求文档与实施方案](docs/requirements-and-plan.md)
 - [开发指南](DEVELOPMENT.md)
 - [发布前检查清单](docs/qa-checklist.md)
-- [0.2.1 发布说明](docs/release-notes-0.2.1.md)
+- [0.3.0 发布说明](docs/release-notes-0.3.0.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 
@@ -72,7 +74,7 @@ Windows x64 质量检查和发布包可以通过以下命令生成。
 ./scripts/package-windows.ps1
 ```
 
-渲染基准图需要更新时使用 `./scripts/update-render-baselines.ps1`。查看 [0.2.1 发布说明](docs/release-notes-0.2.1.md)和[变更记录](CHANGELOG.md)。
+渲染基准图需要更新时使用 `./scripts/update-render-baselines.ps1`。查看 [0.3.0 发布说明](docs/release-notes-0.3.0.md)和[变更记录](CHANGELOG.md)。
 
 ## 目录规划
 

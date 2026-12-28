@@ -90,7 +90,22 @@ pub struct HttpClient {
 
 impl HttpClient {
     pub fn new(cache_dir: impl Into<std::path::PathBuf>) -> Result<Self, DataError> {
-        let client = reqwest::Client::builder()
+        Self::build(cache_dir, reqwest::Client::builder())
+    }
+
+    // Custom headers may include API keys. Never forward them to a redirect target.
+    pub(super) fn for_widget(cache_dir: &std::path::Path) -> Result<Self, DataError> {
+        Self::build(
+            cache_dir,
+            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()),
+        )
+    }
+
+    fn build(
+        cache_dir: impl Into<std::path::PathBuf>,
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Self, DataError> {
+        let client = builder
             .user_agent(concat!("Dayframe/", env!("CARGO_PKG_VERSION")))
             .build()?;
         Ok(Self {
