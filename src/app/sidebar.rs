@@ -244,7 +244,8 @@ impl DayframeApp {
         let widget = &mut area.source.widget;
         match kind {
             SourceKind::Custom => {
-                if let Some(def) = widget.custom.as_deref() {
+                if let Some(def) = widget.custom.as_deref_mut() {
+                    ui.push_id(&area.id, |ui| parameters::controls(ui, def, true));
                     heading(ui, &def.name);
                     caption(
                         ui,
@@ -265,6 +266,11 @@ impl DayframeApp {
                     if let Some(api) = &def.api {
                         divider(ui);
                         heading(ui, "联网数据");
+                        self.api.controls(ui, api, area.enabled);
+                    }
+                    if let Some(api) = &def.linked_api {
+                        divider(ui);
+                        heading(ui, "关联接口");
                         self.api.controls(ui, api, area.enabled);
                     }
                 }

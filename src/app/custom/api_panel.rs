@@ -54,6 +54,7 @@ impl Panel {
         let mut b = self.input.clone();
         b.url = b.url.trim().to_owned();
         b.query = pairs(&self.query, "查询参数")?;
+        b.parameters.retain(|key, _| b.query.contains_key(key));
         b.headers = pairs(&self.headers, "请求头")?;
         b.validate()?;
         Ok(b)
@@ -92,7 +93,20 @@ impl Panel {
                 self.input.url = crate::data::api::REPO_EXAMPLE.into();
             }
         });
-        caption(ui, "接口地址 · 支持 {date} 日期占位符");
+        ui.horizontal_wrapped(|ui| {
+            caption(ui, "响应格式");
+            ui.selectable_value(&mut self.input.plain_text, false, "JSON");
+            if ui
+                .selectable_value(&mut self.input.plain_text, true, "纯文本")
+                .changed()
+            {
+                self.input.image = None;
+            }
+        });
+        if self.input.plain_text {
+            caption(ui, "选择 text 读取全文，lines 读取前 12 行。");
+        }
+        caption(ui, "接口地址和查询参数支持 {date} 和 {yyyymmdd}");
         ui.add(
             TextEdit::singleline(&mut self.input.url)
                 .hint_text("https://example.com/data.json")
@@ -106,6 +120,9 @@ impl Panel {
                 .desired_width(f32::INFINITY)
                 .hint_text("page=1"),
         );
+        if let Ok(query) = pairs(&self.query, "查询参数") {
+            crate::app::parameters::author(ui, &query, &mut self.input);
+        }
         caption(ui, "请求头 · 每行 name=value");
         ui.add(
             TextEdit::multiline(&mut self.headers)
@@ -129,6 +146,31 @@ impl Panel {
             );
         });
         divider(ui);
+        if !self.input.plain_text {
+            let mut enabled = self.input.image.is_some();
+            if ui.checkbox(&mut enabled, "从 JSON 字段下载图片").changed() {
+                self.input.image = enabled.then(Default::default);
+                if enabled {
+                    self.input.cache = true;
+                }
+            }
+            if let Some(img) = &mut self.input.image {
+                caption(ui, "图片网址字段 · 每个组件一个图源");
+                ui.add(
+                    TextEdit::singleline(&mut img.path)
+                        .hint_text("data.cover.url")
+                        .desired_width(f32::INFINITY),
+                );
+                caption(ui, "允许的 HTTPS 来源 · 只填协议、域名和可选端口");
+                ui.add(
+                    TextEdit::singleline(&mut img.origin)
+                        .hint_text("https://cdn.example.com")
+                        .desired_width(f32::INFINITY),
+                );
+                caption(ui, "请在图片属性中选用此图源。下载不会转发请求头。");
+            }
+            divider(ui);
+        }
         heading(ui, "刷新与缓存");
         ui.add(
             DragValue::new(&mut self.input.refresh_minutes)
@@ -140,8 +182,15 @@ impl Panel {
             ui,
             "0 表示不定时刷新。插入画布后生效，计划任务生成时也会请求。",
         );
-        ui.checkbox(&mut self.input.cache, "请求失败时使用上次成功的 JSON");
-        caption(ui, "地址、参数和请求头随方案和组件库明文保存在本机。开启缓存会保存响应。分享模板时自动移除接口和响应。");
+        ui.add_enabled(
+            self.input.refresh_minutes > 0,
+            egui::Checkbox::new(&mut self.input.refresh_daily, "跨过本地午夜时立即刷新"),
+        );
+        ui.add_enabled(
+            self.input.image.is_none(),
+            egui::Checkbox::new(&mut self.input.cache, "请求失败时使用上次成功的缓存"),
+        );
+        caption(ui, "地址、参数和请求头在本机明文保存。开启缓存会保存响应。导出组件或模板时可选分享公开 API，不含请求头、实时响应或缓存。");
         if let Some(err) = &self.error {
             ui.colored_label(RED, err);
         }
@@ -183,7 +232,7 @@ impl Panel {
         let choices: Vec<_> = def
             .elements
             .iter()
-            .filter(|e| e.kind != Kind::Image)
+            .filter(|e| e.kind != Kind::Image || !self.input.plain_text)
             .collect();
         let title = |e: &Element| {
             format!(
@@ -198,6 +247,10 @@ impl Panel {
             )
         };
         let current = choices.iter().find(|e| Some(e.id) == self.selected);
+        let choosing_image = current.is_some_and(|e| e.kind == Kind::Image);
+        if choosing_image {
+            caption(ui, "点选图片网址字段后，填写左侧允许的来源，再次测试下载。");
+        }
         if choices.is_empty() {
             caption(ui, "绑定后可回到画布添加文字、进度条或列表。");
         } else {
@@ -244,6 +297,14 @@ impl Panel {
                             .selectable_label(active.as_ref() == Some(&f.path), label)
                             .clicked()
                         {
+                            if choosing_image {
+                                self.input
+                                    .image
+                                    .get_or_insert_with(Default::default)
+                                    .path
+                                    .clone_from(&f.path);
+                                self.input.cache = true;
+                            }
                             self.chosen.insert(id, f.path);
                         }
                     } else {
@@ -268,8 +329,12 @@ impl Panel {
 }
 
 impl Studio {
-    pub(in crate::app) fn follow(&mut self, feeds: &feeds::Feeds) {
-        if !self.tested && self.network.is_none() {
+    pub(in crate::app) fn follow(&mut self, feeds: &feeds::Feeds, cfg: &AppConfig) {
+        let active = self.editing_active_binding(cfg);
+        self.linked = crate::data::api::linked_source(cfg, &self.draft.linked_area)
+            .or_else(|| self.draft.linked_api.as_ref().filter(|_| active))
+            .and_then(|b| feeds.report(b)?.data.clone());
+        if active && !self.tested && self.network.is_none() {
             if let Some(b) = &self.draft.api {
                 if let Some(r) = feeds.report(b) {
                     self.latest = Some((b.clone(), r.clone()));
@@ -295,7 +360,7 @@ impl Studio {
 
     pub(super) fn open_api(&mut self) {
         let input = self.draft.api.clone().unwrap_or_default();
-        let selectable = |e: &&Element| e.kind != Kind::Image;
+        let selectable = |e: &&Element| e.kind != Kind::Image || !input.plain_text;
         let selected = self
             .draft
             .elements
@@ -352,7 +417,7 @@ impl Studio {
                             if busy { Tone::Disabled } else { Tone::Selected },
                         )
                         .clicked();
-                        if self.draft.api.is_some() {
+                        if self.draft.connections().next().is_some() {
                             disconnect =
                                 button(ui, Icon::Close, "恢复离线", Tone::Subtle).clicked();
                         }
@@ -372,6 +437,8 @@ impl Studio {
                         let next = p.binding();
                         if let Some(new) = next.as_ref().ok().filter(|new| {
                             new.url == b.url
+                                && new.image == b.image
+                                && new.plain_text == b.plain_text
                                 && new.headers == b.headers
                                 && new.query == b.query
                                 && (new.cache || r.error.is_none() || r.data.is_none())
@@ -382,7 +449,12 @@ impl Studio {
                             }
                         } else {
                             p.result = None;
-                            p.chosen.clear();
+                            p.chosen.retain(|_, path| {
+                                p.input
+                                    .image
+                                    .as_ref()
+                                    .is_some_and(|image| image.path == *path)
+                            });
                             p.tested = false;
                         }
                     }
@@ -394,7 +466,7 @@ impl Studio {
         if cancel {
             self.network = None;
         } else if disconnect {
-            self.draft.api = None;
+            self.draft.offline();
             self.latest = None;
             self.tested = false;
             self.network = None;
@@ -406,6 +478,27 @@ impl Studio {
                     p.pending = Some((b.clone(), feeds::start(ctx, &b)));
                 }
                 Ok(b) => {
+                    if let Some(img) = &b.image {
+                        let old = self.draft.api.as_ref().and_then(|api| api.image.as_ref());
+                        let explicit = self
+                            .draft
+                            .elements
+                            .iter()
+                            .any(|e| e.kind == Kind::Image && p.chosen.contains_key(&e.id));
+                        for (i, e) in self
+                            .draft
+                            .elements
+                            .iter_mut()
+                            .filter(|e| e.kind == Kind::Image)
+                            .enumerate()
+                        {
+                            if (!explicit && i == 0 && old.is_none())
+                                || old.is_some_and(|v| v.path == e.path)
+                            {
+                                e.path.clone_from(&img.path);
+                            }
+                        }
+                    }
                     self.draft.api = Some(b);
                     for item in &mut self.draft.elements {
                         if let Some(path) = p.chosen.remove(&item.id) {

@@ -1,6 +1,7 @@
-//! A standalone .dfwidget carries one offline design and its effective card style.
+//! Standalone cards use v1 for offline designs and v2 for reviewed public bindings.
 use super::store::Look;
 use crate::app::archive::{self, Bundle, Kind};
+use crate::app::sharing::shareable;
 use crate::config::custom::Definition;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -18,9 +19,18 @@ pub(super) struct Manifest {
 
 impl Manifest {
     fn prepare(&mut self) -> Result<()> {
-        // A shared ID is never a library key. Ignore injected network settings as well.
+        // IDs refer to the sender's library and layout, never the recipient's.
         self.widget.id = "shared".into();
-        self.widget.api = None;
+        self.widget.linked_area.clear();
+        if self.version == 1 {
+            self.widget.offline();
+        } else {
+            ensure!(
+                self.widget.connections().next().is_some(),
+                "联网组件缺少 API 绑定"
+            );
+            self.widget.connections().try_for_each(shareable)?;
+        }
         self.widget.validate().map_err(anyhow::Error::msg)?;
         self.look.validate().map_err(anyhow::Error::msg)?;
         Ok(())
@@ -30,7 +40,7 @@ impl Manifest {
 impl Bundle for Manifest {
     fn prepare_import(&mut self) -> Result<()> {
         ensure!(
-            self.format == FORMAT && self.version == 1,
+            self.format == FORMAT && matches!(self.version, 1 | 2),
             "不支持此组件包格式或版本"
         );
         self.prepare()
@@ -57,19 +67,48 @@ pub(in crate::app) fn is_package(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("dfwidget"))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Options {
+    pub fonts: bool,
+    pub online: bool,
+}
+
+/// Resolve a single linked response explicitly, without exporting its layout,
+/// credentials, other linked layers or an unnecessary companion image request.
+pub(super) fn portable(
+    widget: &Definition,
+    profile: &crate::config::AppConfig,
+) -> Result<Definition> {
+    let mut copy = widget.clone();
+    if !copy.linked_area.is_empty() {
+        let mut binding = crate::data::api::linked_source(profile, &copy.linked_area)
+            .ok_or_else(|| anyhow::anyhow!("找不到已启用的关联接口，请重新选择关联卡片或离线导出"))?
+            .clone();
+        binding.image = None;
+        copy.linked_api = Some(binding);
+        copy.linked_area.clear();
+    }
+    copy.connections().try_for_each(shareable)?;
+    Ok(copy)
+}
+
 pub(super) fn export(
     widget: Definition,
     mut look: Look,
     destination: &Path,
-    fonts: bool,
+    options: Options,
 ) -> Result<usize> {
     ensure!(is_package(destination), "请使用 .dfwidget 文件扩展名");
-    if !fonts {
+    if !options.fonts {
         look.style.font = None;
     }
+    ensure!(
+        !options.online || widget.linked_area.is_empty(),
+        "请先核对关联卡片的接口"
+    );
     let mut manifest = Manifest {
         format: FORMAT.into(),
-        version: 1,
+        version: if options.online { 2 } else { 1 },
         widget,
         look,
     };

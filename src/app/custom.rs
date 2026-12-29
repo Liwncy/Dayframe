@@ -43,7 +43,7 @@ pub(super) struct Studio {
     library: Library,
     look: Option<Look>,
     transfer: Option<transfer::Transfer>,
-    sharing: Option<bool>,
+    sharing: Option<package::Options>,
     selected: Option<u32>,
     undo: Vec<Definition>,
     redo: Vec<Definition>,
@@ -55,6 +55,7 @@ pub(super) struct Studio {
     error: Option<String>,
     json: Option<String>,
     network: Option<api_panel::Panel>,
+    linked: Option<std::sync::Arc<serde_json::Value>>,
     latest: Option<(crate::config::api::Binding, crate::data::api::Report)>,
     tested: bool,
     grid: bool,
@@ -104,6 +105,7 @@ impl Studio {
             library,
             json: None,
             network: None,
+            linked: None,
             latest: None,
             tested: false,
             grid: false,
@@ -117,6 +119,7 @@ impl Studio {
         self.baseline = def.clone();
         self.draft = def;
         self.latest = None;
+        self.linked = None;
         self.tested = false;
         self.undo.clear();
         self.redo.clear();
@@ -283,6 +286,11 @@ impl Studio {
                         .is_none()
                 {
                     self.error = Some("画布没有空位，请先保存到库，再返回画布腾出空间".into());
+                } else if !confirmed
+                    && self.draft.connections().next().is_some()
+                    && !self.editing_active_binding(profile)
+                {
+                    self.pending = Some(Action::Apply);
                 } else {
                     return Event::Apply;
                 }
@@ -291,6 +299,15 @@ impl Studio {
             Action::Redo => self.history(true),
         }
         Event::Stay
+    }
+
+    fn editing_active_binding(&self, profile: &AppConfig) -> bool {
+        profile
+            .areas
+            .iter()
+            .find(|a| Some(&a.id) == self.target.as_ref() && a.enabled)
+            .and_then(|a| a.source.widget.custom.as_ref())
+            .is_some_and(|d| d.api == self.draft.api && d.linked_api == self.draft.linked_api)
     }
 
     pub fn show(&mut self, ctx: &Context, profile: &AppConfig) -> Event {
@@ -458,7 +475,7 @@ impl Studio {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt(("props", self.selected))
-                    .show(ui, |ui| self.inspector(ui));
+                    .show(ui, |ui| self.inspector(ui, profile));
             });
         egui::CentralPanel::default()
             .frame(

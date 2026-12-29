@@ -33,7 +33,7 @@ impl BackgroundCache {
         today: NaiveDate,
         weather: Reports,
     ) -> Result<RgbaImage, RenderError> {
-        self.frame_with(config, today, weather, Snapshots::new())
+        self.frame_with(config, today, weather, Snapshots::default())
     }
     fn frame_with(
         &mut self,
@@ -114,7 +114,7 @@ impl Preview {
 
     // Only the most recent edit is submitted when a frame finishes.
     pub fn refresh(&mut self, config: &AppConfig, weather: &Reports) {
-        self.refresh_with(config, weather, Snapshots::new());
+        self.refresh_with(config, weather, Snapshots::default());
     }
 
     pub fn refresh_with(&mut self, config: &AppConfig, weather: &Reports, api: Snapshots) {
@@ -269,7 +269,7 @@ mod tests {
         let mut model = RenderModel::from_config(&cfg);
         let missing = crate::render::render_to_image(&model).unwrap();
         assert!(missing != crate::render::render_to_image(&sample).unwrap());
-        model.api.insert(
+        model.api.primary.insert(
             "selected".into(),
             serde_json::json!({"name":"Live","stargazers_count":460,"forks_count":10}).into(),
         );

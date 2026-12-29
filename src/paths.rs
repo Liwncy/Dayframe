@@ -1,4 +1,4 @@
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
@@ -49,12 +49,10 @@ fn is_writable_directory(path: &PathBuf) -> bool {
         if fs::create_dir_all(&directory).is_err() {
             return false;
         }
-        let probe = directory.join(format!(".write-test-{}", std::process::id()));
-        match OpenOptions::new().write(true).create_new(true).open(&probe) {
-            Ok(_) => {
-                let _ = fs::remove_file(probe);
-            }
-            Err(_) => return false,
+        // Several API workers can resolve this directory at the same time.
+        // A shared process-ID probe made a second worker fall back to Temp.
+        if tempfile::NamedTempFile::new_in(directory).is_err() {
+            return false;
         }
     }
     true

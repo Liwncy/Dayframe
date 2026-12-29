@@ -38,7 +38,7 @@ fn dropped_package_keeps_dirty_drafts_and_only_replaces_clean_previews() {
         ..Default::default()
     };
     let look = Look::capture(&Default::default(), &style);
-    package::export(def, look.clone(), &path, false).unwrap();
+    package::export(def, look.clone(), &path, package::Options::default()).unwrap();
     let ctx = Context::default();
     let mut s = Studio::with_library(&ctx, None, Library::open(folder.path().join("widgets")));
     let size = vec2(1024., 720.);
@@ -79,6 +79,55 @@ fn dropped_package_keeps_dirty_drafts_and_only_replaces_clean_previews() {
 }
 
 #[test]
+fn online_widget_review_is_opt_in_and_exposes_the_request_before_export() {
+    let root = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    crate::ui::configure_context(&ctx);
+    let size = vec2(1024., 660.);
+    let mut s = Studio::with_library(&ctx, None, Library::open(root.path().into()));
+    let url = "https://example.org/weather";
+    s.draft.api = Some(crate::config::api::Binding {
+        url: url.into(),
+        query: [("city".into(), "潍坊".into())].into(),
+        ..Default::default()
+    });
+    s.sharing = Some(Default::default());
+    let pos = |out: &egui::FullOutput, label: &str| {
+        out.shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(g) if g.galley.text() == label => {
+                    assert!(
+                        shape.clip_rect.contains_rect(g.visual_bounding_rect()),
+                        "clipped {label}"
+                    );
+                    Some(g.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    frame(&ctx, &mut s, size, vec![]);
+    let out = frame(&ctx, &mut s, size, vec![]);
+    assert!(!s.sharing.unwrap().online);
+    let checkbox = pos(&out, "包含公开 API 绑定");
+    for pressed in [true, false] {
+        frame(
+            &ctx,
+            &mut s,
+            size,
+            vec![Input::PointerMoved(checkbox), press(checkbox, pressed)],
+        );
+    }
+    assert!(s.sharing.unwrap().online);
+    frame(&ctx, &mut s, size, vec![]);
+    let out = frame(&ctx, &mut s, size, vec![]);
+    for label in [url, "city = 潍坊", "导出联网组件包"] {
+        pos(&out, label);
+    }
+}
+
+#[test]
 fn export_review_can_be_cancelled_without_changing_a_draft() {
     let root = tempfile::tempdir().unwrap();
     let ctx = Context::default();
@@ -110,7 +159,10 @@ fn export_review_can_be_cancelled_without_changing_a_draft() {
                 vec![Input::PointerMoved(pos), press(pos, pressed)],
             );
         }
-        assert_eq!(s.sharing, (label == "导出").then_some(false));
+        assert_eq!(
+            s.sharing,
+            (label == "导出").then_some(package::Options::default())
+        );
     }
     assert_eq!(s.draft, before);
     assert!(s.transfer.is_none());

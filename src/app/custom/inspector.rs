@@ -47,7 +47,7 @@ impl Studio {
             {
                 match self.draft.validate() {
                     Ok(()) => {
-                        self.sharing = Some(false);
+                        self.sharing = Some(Default::default());
                         self.error = None;
                         ui.ctx().request_repaint();
                     }
@@ -139,6 +139,7 @@ impl Studio {
 
     pub(super) fn confirm(&mut self, ctx: &Context, profile: &AppConfig) -> Event {
         let deleting = matches!(self.pending, Some(Action::Remove));
+        let applying = matches!(self.pending, Some(Action::Apply));
         let mut accept = false;
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
         egui::CentralPanel::default()
@@ -151,6 +152,36 @@ impl Studio {
             .anchor(egui::Align2::CENTER_CENTER, vec2(0., 0.))
             .frame(side_frame().rounding(12.))
             .show(ctx, |ui| {
+                if applying {
+                    ui.set_width(390.);
+                    heading(ui, "确认联网来源");
+                    caption(ui, "此组件会访问以下来源并按设置刷新。请仅使用可信组件。");
+                    egui::ScrollArea::vertical()
+                        .max_height(180.)
+                        .show(ui, |ui| {
+                            for binding in self.draft.connections() {
+                                if let Ok(url) = reqwest::Url::parse(&binding.url) {
+                                    ui.add(
+                                        egui::Label::new(url.origin().ascii_serialization()).wrap(),
+                                    );
+                                }
+                                if let Some(image) = &binding.image {
+                                    caption(ui, &format!("图片 · {}", image.origin));
+                                }
+                            }
+                        });
+                    ui.add_space(8.);
+                    ui.horizontal(|ui| {
+                        cancel |= button(ui, Icon::Back, "继续编辑", Tone::Plain).clicked();
+                        let label = if self.target.is_some() {
+                            "联网并应用"
+                        } else {
+                            "联网并插入"
+                        };
+                        accept = button(ui, Icon::Network, label, Tone::Action).clicked();
+                    });
+                    return;
+                }
                 heading(
                     ui,
                     if deleting {
@@ -193,7 +224,80 @@ impl Studio {
         Event::Stay
     }
 
-    pub(super) fn inspector(&mut self, ui: &mut Ui) {
+    pub(super) fn inspector(&mut self, ui: &mut Ui, profile: &AppConfig) {
+        crate::app::parameters::controls(ui, &mut self.draft, false);
+        ui.collapsing("组件数据 · 合并列表与关联", |ui| {
+            let d = &mut self.draft;
+            let mut on = d.merge.is_some();
+            if ui.checkbox(&mut on, "合并列表").changed() {
+                d.merge = on.then(Default::default);
+            }
+            if let Some(m) = &mut d.merge {
+                caption(
+                    ui,
+                    "每行一个数组路径，data.* 取该对象下所有数组，空白取根数组",
+                );
+                ui.add(
+                    TextEdit::multiline(&mut m.paths)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+                caption(ui, "列表项文字字段");
+                text(ui, &mut m.field, "例 title，字符串数组留空");
+                caption(ui, "排序字段");
+                text(ui, &mut m.sort, "例 time，留空保持原顺序");
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut m.descending, "降序");
+                    ui.checkbox(&mut m.distinct, "文字去重");
+                });
+                ui.add(
+                    DragValue::new(&mut m.limit)
+                        .range(1..=12)
+                        .prefix("最多 ")
+                        .suffix(" 条"),
+                );
+                caption(ui, "列表绑定 $list，单行绑定 $list.0，数量用 $count。");
+            }
+            caption(ui, "引用另一张卡的接口响应");
+            if let Some(api) = &d.linked_api {
+                caption(ui, "组件包附带的关联接口");
+                ui.add(egui::Label::new(&api.url).wrap());
+                if ui.button("移除关联接口").clicked() {
+                    d.linked_api = None;
+                }
+            } else {
+                let name = profile
+                    .areas
+                    .iter()
+                    .find(|a| a.id == d.linked_area)
+                    .map(|a| a.title.as_str())
+                    .unwrap_or("不关联");
+                egui::ComboBox::from_id_salt("linked-area")
+                    .selected_text(name)
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.linked_area, String::new(), "不关联");
+                        for area in &profile.areas {
+                            if area.enabled
+                                && Some(&area.id) != self.target.as_ref()
+                                && area
+                                    .source
+                                    .widget
+                                    .custom
+                                    .as_ref()
+                                    .is_some_and(|v| v.api.is_some())
+                            {
+                                ui.selectable_value(
+                                    &mut d.linked_area,
+                                    area.id.clone(),
+                                    &area.title,
+                                );
+                            }
+                        }
+                    });
+                caption(ui, "关联字段以 $linked. 开头，不会重复请求。");
+            }
+        });
         let live = self.current_report().and_then(|r| r.data.clone());
         if self.draft.api.is_some() {
             caption(
@@ -201,7 +305,7 @@ impl Studio {
                 &self
                     .current_report()
                     .map(|r| r.summary())
-                    .unwrap_or_else(|| "点击「已绑定 API」测试并选择字段".into()),
+                    .unwrap_or_else(|| "离线示例 · 点击「已绑定 API」可测试接口".into()),
             );
         }
         let Some(i) = self.index() else {
@@ -210,11 +314,14 @@ impl Studio {
             return;
         };
         let d = &mut self.draft;
-        let data = if d.api.is_some() {
-            live.as_deref().unwrap_or(&Value::Null)
-        } else {
-            &d.sample
-        };
+        let data = live.as_deref().unwrap_or(&d.sample);
+        let view = crate::data::fields::project(
+            data,
+            d.merge.as_ref(),
+            self.linked.as_deref(),
+            chrono::Local::now().date_naive(),
+        );
+        let data = &view;
         let e = &mut d.elements[i];
         heading(ui, &format!("{}属性", e.kind.label()));
         caption(ui, "位置与大小");
@@ -235,6 +342,19 @@ impl Studio {
         );
         divider(ui);
         if e.kind == Kind::Image {
+            if let Some(remote) = d.api.as_ref().and_then(|api| api.image.as_ref()) {
+                let mut on = e.path == remote.path;
+                if ui.checkbox(&mut on, "使用接口图片").changed() {
+                    e.path = if on {
+                        remote.path.clone()
+                    } else {
+                        String::new()
+                    };
+                }
+                caption(ui, "加载失败时显示下方本地图片。");
+            } else {
+                caption(ui, "可在「绑定 API」中指定图片网址字段。");
+            }
             caption(ui, "图片等比居中，可直接拖入文件。");
             #[cfg(windows)]
             if button(ui, Icon::Upload, "选择本地图片", Tone::Selected).clicked() {
@@ -309,6 +429,16 @@ impl Studio {
                         .hint_text("例 items.0.name"),
                 );
                 fields_picker(ui, data, &mut e.path);
+                ui.collapsing("拼接字段与日期", |ui| {
+                    caption(
+                        ui,
+                        "输入 ={city} {temp}° 拼接文字。arr.[date].value 按今天匹配 date 字段。",
+                    );
+                    caption(
+                        ui,
+                        "={name|slice:0:12} 取前 12 字，={name|trim:市} 去掉末尾的市。",
+                    );
+                });
                 if e.kind != Kind::Progress {
                     caption(ui, "字段缺失时");
                     text(ui, &mut e.fallback, "留空则隐藏文字");
@@ -539,12 +669,11 @@ fn fields_picker(ui: &mut Ui, sample: &Value, path: &mut String) {
                 });
             }
         });
-    let hint = match crate::data::json_path::get_path(sample, path) {
-        Ok(Some(Value::Array(a))) => format!("数组 · {} 项", a.len()),
-        Ok(Some(Value::Object(_))) => "请选择具体字段".into(),
-        Ok(Some(Value::Null)) | Ok(None) => "未找到有效值，使用缺省显示".into(),
-        Ok(Some(v)) => v.to_string().chars().take(48).collect(),
-        Err(_) => "路径无效".into(),
+    let hint = match crate::data::fields::resolve(sample, path).as_deref() {
+        Some(Value::Array(items)) => format!("列表 · {} 项", items.len()),
+        Some(Value::Object(_)) => "请选择具体字段".into(),
+        Some(Value::Null) | None => "未找到有效值，使用缺省显示".into(),
+        Some(v) => v.to_string().chars().take(48).collect(),
     };
     caption(ui, &hint);
 }

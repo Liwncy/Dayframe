@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn removing_a_query_field_also_removes_its_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut studio =
+        Studio::with_library(&Context::default(), None, Library::open(dir.path().into()));
+    studio.open_api();
+    let panel = studio.network.as_mut().unwrap();
+    panel.input.url = "https://example.org/data".into();
+    panel.query = "location=杭州\ncount=2".into();
+    panel.input.parameters.insert(
+        "location".into(),
+        crate::config::api::Parameter {
+            label: "地区".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(panel.binding().unwrap().parameters.len(), 1);
+    panel.query = "count=2".into();
+    assert!(panel.binding().unwrap().parameters.is_empty());
+}
+
+#[test]
 fn failed_test_without_cache_stays_visible_in_panel() {
     let ctx = Context::default();
     let temp = tempfile::tempdir().unwrap();

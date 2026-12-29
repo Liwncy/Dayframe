@@ -10,6 +10,7 @@ use std::{
 
 /// Only the editable design is installed on the target profile. Names,
 /// output dimensions and automation settings belong to the current project.
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub theme: Theme,
     pub design: AppConfig,

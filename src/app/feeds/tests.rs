@@ -87,13 +87,41 @@ fn changed_sources_ignore_late_responses_and_removed_layers_stop_refresh() {
     tx.send(ready(99)).unwrap();
     assert!(!feeds.poll(&ctx, &cfg));
     assert!(feeds.report(&old).is_none());
-    assert_eq!(feeds.snapshots(&cfg)["area-1"]["total"], 2);
+    assert_eq!(feeds.snapshots(&cfg).primary["area-1"]["total"], 2);
     let (tx, rx) = mpsc::channel();
     feeds.entries.get_mut(&new).unwrap().pending = Some(rx);
     tx.send(ready(3)).unwrap();
     assert!(feeds.poll(&ctx, &cfg));
-    assert_eq!(feeds.snapshots(&cfg)["area-1"]["total"], 3);
+    assert_eq!(feeds.snapshots(&cfg).primary["area-1"]["total"], 3);
     cfg.areas[0].enabled = false;
     feeds.poll(&ctx, &cfg);
     assert!(feeds.entries.is_empty());
+}
+
+#[test]
+fn daily_binding_refreshes_after_midnight_without_overriding_manual_mode() {
+    let b = Binding {
+        refresh_daily: true,
+        refresh_minutes: 1440,
+        ..Default::default()
+    };
+    let now = Instant::now();
+    let mut e = Entry {
+        checked: Some(now),
+        checked_day: chrono::Local::now().date_naive().pred_opt(),
+        ..Default::default()
+    };
+    assert_eq!(e.due_in(&b, now), Some(Duration::ZERO));
+    assert_eq!(
+        e.due_in(
+            &Binding {
+                refresh_minutes: 0,
+                ..b.clone()
+            },
+            now
+        ),
+        None
+    );
+    e.checked_day = Some(chrono::Local::now().date_naive());
+    assert_eq!(e.due_in(&b, now), Some(Duration::from_secs(86400)));
 }

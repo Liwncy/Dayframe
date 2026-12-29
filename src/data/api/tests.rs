@@ -235,8 +235,8 @@ fn identical_bindings_share_one_request_and_disabled_areas_are_skipped() {
     assert_eq!(results.len(), 1);
     assert_eq!(results[&b].attempts, 2);
     let data = snapshots(&cfg, |b| results.get(b));
-    assert_eq!(data.len(), 2);
-    assert!(Arc::ptr_eq(&data["one"], &data["two"]));
+    assert_eq!(data.primary.len(), 2);
+    assert!(Arc::ptr_eq(&data.primary["one"], &data.primary["two"]));
     assert_eq!(server.join().unwrap().len(), 2);
 }
 
@@ -268,4 +268,26 @@ fn invalid_requests_and_oversized_payloads_are_rejected() {
     b.headers.clear();
     b.refresh_minutes = 1441;
     assert!(b.validate().is_err());
+}
+
+#[test]
+fn text_queries_expand_dates_and_do_not_share_the_json_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let (sock, mut b) = listener();
+    b.query.insert("day".into(), "{yyyymmdd}".into());
+    b.plain_text = true;
+    let server = serve(
+        sock,
+        vec![(200, "hello\nworld", 0), (200, "<html>failed", 0)],
+    );
+    let first = once(temp.path(), &b);
+    assert_eq!(first.data.as_ref().unwrap()["lines"][1], "world");
+    let bad = once(temp.path(), &b);
+    assert!(bad.error.is_some());
+    assert_eq!(bad.data, first.data);
+    let requests = server.join().unwrap();
+    let day = chrono::Local::now().format("%Y%m%d").to_string();
+    assert!(requests[0].contains(&format!("day={day}")));
+    b.plain_text = false;
+    assert!(once(temp.path(), &b).data.is_none());
 }

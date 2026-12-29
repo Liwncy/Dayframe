@@ -56,7 +56,13 @@ impl Studio {
         }
     }
 
-    fn pick_export(&mut self, ctx: &Context, look: Look, fonts: bool) {
+    fn pick_export(
+        &mut self,
+        ctx: &Context,
+        look: Look,
+        draft: Definition,
+        options: package::Options,
+    ) {
         let name = self
             .draft
             .name
@@ -77,11 +83,10 @@ impl Studio {
             "{}-{suggested}",
             chrono::Utc::now().timestamp_micros()
         ));
-        let draft = self.draft.clone();
         self.start_transfer(ctx, "正在打包组件和素材…", move || {
             #[cfg(not(windows))]
             std::fs::create_dir_all(destination.parent().unwrap())?;
-            let count = package::export(draft, look, &destination, fonts)?;
+            let count = package::export(draft, look, &destination, options)?;
             Ok(Completed::Exported(destination, count))
         });
     }
@@ -120,14 +125,17 @@ impl Studio {
                     Err(e) => self.error = Some(format!("无法保存到组件库，{e}")),
                     Ok(saved) => {
                         let name = saved.name.clone();
+                        let online = saved.connections().next().is_some();
                         if self.draft != self.baseline || self.target.is_some() {
                             self.message =
                                 Some(format!("已将「{name}」加入组件库，当前编辑内容已保留"));
                         } else {
                             self.select(saved, true, Some(look));
-                            self.message = Some(format!(
-                                "已导入「{name}」· 使用示例数据，可插入画布或绑定 API"
-                            ));
+                            self.message = Some(if online {
+                                format!("已导入「{name}」· 已保留 API，当前使用离线示例。插入画布时确认联网来源。")
+                            } else {
+                                format!("已导入「{name}」· 使用示例数据，可插入画布或绑定 API")
+                            });
                         }
                     }
                 }
@@ -141,7 +149,8 @@ impl Studio {
         let look = self
             .current_look(profile)
             .unwrap_or_else(|| Look::capture(&Default::default(), &profile.appearance.style));
-        let mut fonts = self.sharing.unwrap_or(false);
+        let mut options = self.sharing.unwrap_or_default();
+        let mut reviewed = None;
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
         let mut export = false;
         egui::CentralPanel::default()
@@ -178,11 +187,11 @@ impl Studio {
                 ui.add_space(8.);
                 if let Some(font) = &look.style.font {
                     let label = crate::app::styling::font_name(Some(font));
-                    ui.checkbox(&mut fonts, format!("打包字体 · {label}"))
+                    ui.checkbox(&mut options.fonts, format!("打包字体 · {label}"))
                         .on_hover_text(font.display().to_string());
                     caption(
                         ui,
-                        if fonts {
+                        if options.fonts {
                             "请确认字体允许分发。接收方无需安装字体。"
                         } else {
                             "未附带字体，接收方将使用系统默认字体。"
@@ -195,11 +204,44 @@ impl Studio {
                 ui.label("包含当前设计、样式、本地图片和示例 JSON");
                 caption(
                     ui,
-                    "请检查图片和示例中的隐私信息。接口地址、请求头、参数和实时响应不会随包导出。",
+                    "请检查图片和示例中的隐私信息。请求头、实时响应和缓存不会随包导出。",
                 );
+                if self.draft.connections().next().is_some() || !self.draft.linked_area.is_empty() {
+                    divider(ui);
+                    match package::portable(&self.draft, profile) {
+                        Ok(widget) => {
+                            ui.checkbox(&mut options.online, "包含公开 API 绑定");
+                            if options.online {
+                                ui.colored_label(
+                                    LILAC,
+                                    "以下地址和参数将明文分享。请核对有无密钥或个人信息。",
+                                );
+                                egui::ScrollArea::vertical()
+                                    .id_salt("widget-api-review")
+                                    .max_height(116.)
+                                    .show(ui, |ui| {
+                                        if let Some(api) = &widget.api {
+                                            crate::app::sharing::review(ui, api);
+                                        }
+                                        if let Some(api) = &widget.linked_api {
+                                            ui.label("关联接口 · 无需安装其他卡片");
+                                            crate::app::sharing::review(ui, api);
+                                        }
+                                    });
+                                reviewed = Some(widget);
+                            } else {
+                                caption(ui, "默认离线导出。勾选后，对方插入组件即可联网。");
+                            }
+                        }
+                        Err(e) => {
+                            options.online = false;
+                            ui.colored_label(LILAC, format!("仅可离线导出。{e}"));
+                        }
+                    }
+                }
                 ui.collapsing("查看随包分享的示例 JSON", |ui| {
                     egui::ScrollArea::vertical()
-                        .max_height(125.)
+                        .max_height(if options.online { 72. } else { 125. })
                         .show(ui, |ui| {
                             ui.monospace(
                                 serde_json::to_string_pretty(&self.draft.sample)
@@ -211,15 +253,25 @@ impl Studio {
                 ui.horizontal(|ui| {
                     close |= button(ui, Icon::Back, "取消", Tone::Plain).clicked();
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        export = button(ui, Icon::Download, "导出组件包", Tone::Action).clicked();
+                        let label = if options.online {
+                            "导出联网组件包"
+                        } else {
+                            "导出组件包"
+                        };
+                        export = button(ui, Icon::Download, label, Tone::Action).clicked();
                     });
                 });
             });
-        self.sharing = Some(fonts);
+        self.sharing = Some(options);
         if close || export {
             self.sharing = None;
             if export && !close {
-                self.pick_export(ctx, look, fonts);
+                self.pick_export(
+                    ctx,
+                    look,
+                    reviewed.unwrap_or_else(|| self.draft.clone()),
+                    options,
+                );
             }
             ctx.request_repaint();
         }

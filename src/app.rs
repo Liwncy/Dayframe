@@ -5,7 +5,9 @@ mod custom;
 mod feeds;
 mod font_picker;
 mod icons;
+mod parameters;
 mod preview;
+mod sharing;
 mod sidebar;
 mod styling;
 mod templates;
@@ -689,6 +691,9 @@ impl eframe::App for DayframeApp {
         self.restored = false;
         self.poll_probe(ctx);
         let changed = self.api.poll(ctx, &self.state.config.profile);
+        if changed {
+            self.preview.reload();
+        }
         if changed
             && self.sync_active
             && !self.api.waiting(&self.state.config.profile)
@@ -706,7 +711,7 @@ impl eframe::App for DayframeApp {
             self.font_picker = None;
             ctx.request_repaint();
         } else if let Some(studio) = &mut self.studio {
-            studio.follow(&self.api);
+            studio.follow(&self.api, &self.state.config.profile);
             match studio.show(ctx, &self.state.config.profile) {
                 custom::Event::Stay => return,
                 custom::Event::Cancel => {}
@@ -755,8 +760,9 @@ impl eframe::App for DayframeApp {
                         self.state.editor.selected_area = None;
                         self.component_style = false;
                         self.preview = *preview;
-                        self.state
-                            .set_status(format!("已应用「{name}」 · Ctrl+Z 可撤销"));
+                        self.state.set_status(format!(
+                            "已应用「{name}」 · Ctrl+S 保存为启动方案 · Ctrl+Z 撤销"
+                        ));
                     }
                     self.center = None;
                     ctx.request_repaint();

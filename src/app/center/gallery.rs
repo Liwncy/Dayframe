@@ -217,10 +217,13 @@ impl TemplateCenter {
             7.,
             if apply.hovered() { PRIMARY } else { ACTIVE },
         );
+        let online = templates::package::connections(&item.design)
+            .next()
+            .is_some();
         p.text(
             apply_rect.center(),
             Align2::CENTER_CENTER,
-            "应用",
+            if online { "查看来源" } else { "应用" },
             FontId::proportional(14.),
             if apply.hovered() { TEXT } else { LILAC },
         );
@@ -228,7 +231,11 @@ impl TemplateCenter {
             *action = Action::Open(Page::Detail(index));
         }
         if apply
-            .on_hover_text("替换当前画布的背景、样式和组件，可撤销")
+            .on_hover_text(if online {
+                "离线预览并查看接口来源，确认后联网应用"
+            } else {
+                "替换当前画布的背景、样式和组件，可撤销"
+            })
             .clicked()
         {
             *action = Action::Apply(index);
