@@ -2,6 +2,8 @@
 use super::store;
 pub(crate) use crate::app::archive::is_managed_asset;
 use crate::app::archive::{self, Bundle, Kind};
+use crate::app::sharing::shareable;
+use crate::config::api::Binding;
 use crate::config::{load_from_path, validate_config, AppConfig, SourceKind, Wallpaper};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -17,13 +19,13 @@ struct Manifest {
 impl Bundle for Manifest {
     fn prepare_import(&mut self) -> Result<()> {
         ensure!(
-            self.format == "dayframe" && self.version == 1,
+            self.format == "dayframe" && matches!(self.version, 1 | 2),
             "此版本不支持该模板包格式"
         );
         if self.design.version == 1 {
             self.design.version = crate::config::CURRENT_CONFIG_VERSION;
         }
-        prepare(&mut self.design, true)
+        prepare(&mut self.design, true, self.version == 2)
     }
 
     fn visit_paths(&mut self, visit: impl FnMut(&mut PathBuf, Kind) -> Result<()>) -> Result<()> {
@@ -64,7 +66,15 @@ fn visit_paths(
     Ok(())
 }
 
-fn prepare(cfg: &mut AppConfig, fonts: bool) -> Result<()> {
+// Include hidden layers in review. The runtime iterator skips those until enabled.
+pub(crate) fn connections(cfg: &AppConfig) -> impl Iterator<Item = &Binding> {
+    cfg.areas
+        .iter()
+        .filter_map(|area| area.source.widget.custom.as_ref())
+        .flat_map(|def| def.connections())
+}
+
+fn prepare(cfg: &mut AppConfig, fonts: bool, online: bool) -> Result<()> {
     ensure!(store::valid_name(&cfg.profile_name), "模板名称无效");
     ensure!(
         cfg.areas.len() <= 256 && cfg.areas.iter().all(|a| a.id.len() <= 256),
@@ -76,9 +86,14 @@ fn prepare(cfg: &mut AppConfig, fonts: bool) -> Result<()> {
     }
     for area in &mut cfg.areas {
         let src = &mut area.source;
-        // Strip bindings in both directions, even on hidden components.
         if let Some(def) = src.widget.custom.as_mut() {
-            def.api = None;
+            if online && src.kind == SourceKind::Custom {
+                for api in def.connections() {
+                    shareable(api)?;
+                }
+            } else {
+                def.offline();
+            }
         }
         src.url.clear();
         src.headers.clear();
@@ -105,15 +120,27 @@ pub(crate) fn is_package(path: &Path) -> bool {
 }
 
 /// Always read the original saved size, not the preview fitted to this screen.
-pub(crate) fn export(source: &Path, destination: &Path, embed_fonts: bool) -> Result<usize> {
+pub(crate) fn export(
+    source: &Path,
+    destination: &Path,
+    embed_fonts: bool,
+    reviewed: &[Binding],
+) -> Result<usize> {
     ensure!(is_package(destination), "请使用 .dayframe 文件扩展名");
     let mut design = load_from_path(source).context("无法读取原模板")?;
-    prepare(&mut design, embed_fonts)?;
+    let online = !reviewed.is_empty();
+    if online {
+        ensure!(
+            connections(&design).eq(reviewed.iter()),
+            "接口已变更，请重新打开模板并核对"
+        );
+    }
+    prepare(&mut design, embed_fonts, online)?;
 
     archive::write(
         Manifest {
             format: "dayframe".into(),
-            version: 1,
+            version: if online { 2 } else { 1 },
             design,
         },
         destination,

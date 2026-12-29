@@ -17,12 +17,19 @@ struct Entry {
     result: Option<Report>,
     pending: Option<Receiver<Report>>,
     checked: Option<Instant>,
+    checked_day: Option<chrono::NaiveDate>,
 }
 
 impl Entry {
     fn due_in(&self, b: &Binding, now: Instant) -> Option<Duration> {
         if self.pending.is_some() {
             return None;
+        }
+        if b.refresh_daily
+            && b.refresh_minutes != 0
+            && self.checked_day != Some(chrono::Local::now().date_naive())
+        {
+            return Some(Duration::ZERO);
         }
         match self.checked {
             None => Some(Duration::ZERO),
@@ -71,6 +78,7 @@ impl Feeds {
             Entry {
                 result: Some(report),
                 checked: Some(Instant::now()),
+                checked_day: Some(chrono::Local::now().date_naive()),
                 pending: None,
             },
         );
@@ -100,13 +108,20 @@ impl Feeds {
             if r.error.is_some() && binding.cache {
                 // Retain a more recent in-memory success if writing the disk cache failed.
                 if let Some(last) = &e.result {
-                    if last.updated > r.updated && !binding.url.contains("{date}") {
+                    if last.updated > r.updated
+                        && !binding.url.contains("{date}")
+                        && !binding.url.contains("{yyyymmdd}")
+                    {
                         r.data.clone_from(&last.data);
                         r.updated = last.updated;
                     }
                 }
             }
-            if r.error.is_none() && e.result.as_ref().is_some_and(|last| last.data != r.data) {
+            // A stable image URL can serve different bytes on every refresh.
+            if r.error.is_none()
+                && (binding.image.is_some()
+                    || e.result.as_ref().is_some_and(|last| last.data != r.data))
+            {
                 changed = true;
             }
             e.result = Some(r);
@@ -118,6 +133,7 @@ impl Feeds {
                 if wait.is_zero() {
                     if active_jobs < api::PARALLEL {
                         e.pending = Some(start(ctx, b));
+                        e.checked_day = Some(chrono::Local::now().date_naive());
                         active_jobs += 1;
                     }
                 } else {

@@ -503,13 +503,21 @@ pub(super) fn draw(
                 let data = if def.api.is_some() {
                     model
                         .api
+                        .primary
                         .get(&area.id)
                         .map(|v| v.as_ref())
                         .unwrap_or(&serde_json::Value::Null)
                 } else {
                     &def.sample
                 };
-                card.custom(def, data);
+                let linked = if def.linked_api.is_some() {
+                    model.api.linked.get(&area.id)
+                } else {
+                    model.api.primary.get(&def.linked_area)
+                }
+                .map(|v| v.as_ref());
+                let fields = crate::data::fields::project(data, def.merge.as_ref(), linked, today);
+                card.custom(def, &fields);
             }
         }
         SourceKind::Date => card.date(today),

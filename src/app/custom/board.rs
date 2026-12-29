@@ -38,8 +38,15 @@ fn handle(rect: Rect) -> Rect {
 }
 
 impl Studio {
-    fn preview_config(&self, profile: &AppConfig) -> AppConfig {
+    pub(super) fn preview_config(&self, profile: &AppConfig) -> AppConfig {
         let mut area = instance(self.draft.clone());
+        let def = area.source.widget.custom.as_mut().unwrap();
+        if self.current_report().is_none() {
+            def.api = None;
+        }
+        if self.linked.is_none() {
+            def.linked_api = None;
+        }
         if let Some(look) = self.current_look(profile) {
             look.apply(&mut area.source.widget);
         }
@@ -142,11 +149,19 @@ impl Studio {
             .max(0.01);
         let frame = Rect::from_center_size(workspace.center(), design * k);
         self.gestures(ui, &response, frame, k);
-        let mut data = crate::data::api::Snapshots::new();
+        let mut data = crate::data::api::Snapshots::default();
+        if let Some(v) = &self.linked {
+            if self.draft.linked_api.is_some() {
+                data.linked.insert("preview".into(), v.clone());
+            } else {
+                data.primary
+                    .insert(self.draft.linked_area.clone(), v.clone());
+            }
+        }
         if self.draft.api.is_some() {
             if let Some(r) = self.current_report() {
                 if let Some(v) = &r.data {
-                    data.insert("preview".into(), v.clone());
+                    data.primary.insert("preview".into(), v.clone());
                 }
             }
         }

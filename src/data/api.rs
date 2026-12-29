@@ -1,7 +1,9 @@
 //! Validated widget data. Rendering only receives immutable JSON, never a client.
-use super::{expand_date_variable, CacheOptions, DataError, FetchRequest, HttpClient};
+use super::{CacheOptions, DataError, FetchRequest, HttpClient};
 use crate::config::{api::Binding, AppConfig};
 use chrono::{DateTime, Local};
+mod response;
+pub(crate) use response::image_path;
 #[cfg(test)]
 mod tests;
 use futures_util::{stream, StreamExt};
@@ -14,7 +16,11 @@ use std::{
     time::Duration,
 };
 
-pub type Snapshots = BTreeMap<String, Arc<Value>>;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshots {
+    pub primary: BTreeMap<String, Arc<Value>>,
+    pub linked: BTreeMap<String, Arc<Value>>,
+}
 pub const REPO_EXAMPLE: &str = "https://api.github.com/repos/Liwncy/Dayframe";
 pub const MAX_BYTES: usize = 512 * 1024;
 pub const PARALLEL: usize = 4;
@@ -63,22 +69,41 @@ impl Report {
     }
 }
 
+fn widgets(cfg: &AppConfig) -> impl Iterator<Item = (&str, &crate::config::custom::Definition)> {
+    cfg.areas
+        .iter()
+        .filter(|a| a.enabled)
+        .filter_map(|a| Some((a.id.as_str(), a.source.widget.custom.as_deref()?)))
+}
+
 pub fn bindings(cfg: &AppConfig) -> impl Iterator<Item = (&str, &Binding)> {
-    cfg.areas.iter().filter(|a| a.enabled).filter_map(|a| {
-        Some((
-            a.id.as_str(),
-            a.source.widget.custom.as_deref()?.api.as_ref()?,
-        ))
-    })
+    widgets(cfg).flat_map(|(id, def)| def.connections().map(move |b| (id, b)))
+}
+
+pub fn linked_source<'a>(cfg: &'a AppConfig, id: &str) -> Option<&'a Binding> {
+    widgets(cfg).find(|(key, _)| *key == id)?.1.api.as_ref()
 }
 
 pub fn snapshots<'a>(
     cfg: &AppConfig,
     mut lookup: impl FnMut(&Binding) -> Option<&'a Report>,
 ) -> Snapshots {
-    bindings(cfg)
-        .filter_map(|(id, b)| Some((id.to_owned(), lookup(b)?.data.clone()?)))
-        .collect()
+    let mut out = Snapshots::default();
+    for (id, def) in widgets(cfg) {
+        for (binding, values) in [
+            (&def.api, &mut out.primary),
+            (&def.linked_api, &mut out.linked),
+        ] {
+            if let Some(data) = binding
+                .as_ref()
+                .and_then(&mut lookup)
+                .and_then(|r| r.data.as_ref())
+            {
+                values.insert(id.to_owned(), data.clone());
+            }
+        }
+    }
+    out
 }
 
 fn cache_root() -> PathBuf {
@@ -89,8 +114,20 @@ fn cache_root() -> PathBuf {
 
 fn filename(root: &Path, binding: &Binding, url: &str) -> PathBuf {
     // Structured keys keep separators in user parameters unambiguous.
-    let key = serde_json::to_vec(&(url, &binding.query, &binding.headers)).expect("string maps");
-    root.join(format!("{:x}.json", Sha256::digest(key)))
+    let key = if binding.plain_text || binding.image.is_some() {
+        serde_json::to_vec(&(
+            url,
+            &binding.query,
+            &binding.headers,
+            binding.plain_text,
+            &binding.image,
+        ))
+    } else {
+        serde_json::to_vec(&(url, &binding.query, &binding.headers))
+    }
+    .expect("string maps");
+    let hash = Sha256::digest(key);
+    root.join(format!("{hash:x}.json"))
 }
 
 fn decode(bytes: &[u8]) -> Result<Value, String> {
@@ -136,11 +173,25 @@ async fn request(client: &HttpClient, root: &Path, binding: &Binding) -> Report 
     if let Err(msg) = binding.validate() {
         return Report::failed(msg);
     }
-    let url = expand_date_variable(&binding.url);
-    let path = filename(root, binding, &url);
+    let day = Local::now().date_naive();
+    let url = response::expand(&binding.url, day);
+    // Keep a single last-good copy for a daily feed, including its image.
+    let path = filename(
+        root,
+        binding,
+        if binding.refresh_daily || binding.image.is_some() {
+            &binding.url
+        } else {
+            &url
+        },
+    );
     let req = FetchRequest {
         url,
-        query: binding.query.clone(),
+        query: binding
+            .query
+            .iter()
+            .map(|(k, v)| (k.clone(), response::expand(v, day)))
+            .collect(),
         headers: binding.headers.clone(),
         timeout: Duration::from_millis(binding.timeout_ms),
         retries: binding.retries,
@@ -153,10 +204,13 @@ async fn request(client: &HttpClient, root: &Path, binding: &Binding) -> Report 
     };
     let started = std::time::Instant::now();
     let mut report = match client.fetch(req).await {
-        Ok(r) => match decode(&r.body) {
+        Ok(r) => match response::read(client, binding, &path, &r.body).await {
             Ok(data) => {
-                let disk_warning =
-                    binding.cache && crate::config::save::write_atomic(&path, &r.body).is_err();
+                let disk_warning = binding.cache && {
+                    let bytes = serde_json::to_vec(&data).expect("JSON value");
+                    bytes.len() > MAX_BYTES
+                        || crate::config::save::write_atomic(&path, &bytes).is_err()
+                };
                 Report {
                     data: Some(Arc::new(data)),
                     updated: Some(Local::now()),
@@ -182,6 +236,7 @@ async fn request(client: &HttpClient, root: &Path, binding: &Binding) -> Report 
             report.updated = Some(when);
         }
     }
+
     report
 }
 

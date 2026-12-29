@@ -83,8 +83,13 @@ impl TemplateCenter {
             chrono::Utc::now().timestamp_micros()
         ));
         let fonts = self.embed_fonts;
+        let reviewed = if self.embed_api {
+            package::connections(&item.design).cloned().collect()
+        } else {
+            Vec::new()
+        };
         self.start_transfer(ctx, "正在打包模板素材…", move || {
-            let count = package::export(&source, &destination, fonts)?;
+            let count = package::export(&source, &destination, fonts, &reviewed)?;
             Ok(Completed::Exported(destination, count))
         });
     }
@@ -112,7 +117,7 @@ impl TemplateCenter {
             Ok(Ok(Completed::Imported(name))) => self.refresh_mine(
                 ctx,
                 profile,
-                format!("已导入「{name}」，点击缩略图预览或直接应用"),
+                format!("已导入「{name}」，点击缩略图预览并应用"),
             ),
             Ok(Ok(Completed::Exported(path, count))) => {
                 self.notice = Some(format!(
@@ -126,7 +131,29 @@ impl TemplateCenter {
     }
 }
 
-pub(super) fn sharing(ui: &mut Ui, design: &AppConfig, embed_fonts: &mut bool) -> bool {
+pub(super) fn network_notice(ui: &mut Ui, design: &AppConfig) {
+    let origins: BTreeSet<_> = package::connections(design)
+        .flat_map(|b| std::iter::once(&b.url).chain(b.image.iter().map(|image| &image.origin)))
+        .filter_map(|raw| reqwest::Url::parse(raw).ok())
+        .map(|url| url.origin().ascii_serialization())
+        .collect();
+    heading(ui, "联网来源");
+    caption(
+        ui,
+        "当前为离线预览。应用后，已启用的组件会访问以下来源并按设置刷新。请仅应用可信模板。",
+    );
+    for origin in origins {
+        ui.add(egui::Label::new(origin).wrap());
+    }
+    ui.add_space(6.);
+}
+
+pub(super) fn sharing(
+    ui: &mut Ui,
+    design: &AppConfig,
+    embed_fonts: &mut bool,
+    embed_api: &mut bool,
+) -> bool {
     let fonts: BTreeSet<_> = design
         .areas
         .iter()
@@ -160,20 +187,25 @@ pub(super) fn sharing(ui: &mut Ui, design: &AppConfig, embed_fonts: &mut bool) -
         );
     }
     caption(ui, "包含组件内容和天气城市。请先检查个人信息。");
-    if design.areas.iter().any(|a| {
-        !a.source.url.is_empty()
-            || !a.source.query.is_empty()
-            || !a.source.headers.is_empty()
-            || a.source
-                .widget
-                .custom
-                .as_ref()
-                .is_some_and(|d| d.api.is_some())
-    }) {
-        ui.colored_label(
-            LILAC,
-            "不含接口设置、响应和缓存。自定义组件保留字段路径和示例数据，导入后需重新绑定。",
-        );
+    let count = package::connections(design).count();
+    if count > 0 {
+        match package::connections(design).try_for_each(crate::app::sharing::shareable) {
+            Ok(()) => {
+                ui.checkbox(embed_api, format!("包含公开 API 绑定（{count} 个）"));
+                if *embed_api {
+                    ui.colored_label(LILAC, "以下地址和参数将明文分享，包括隐藏组件。请检查路径、参数中是否有密钥或个人信息。");
+                    for api in package::connections(design) {
+                        crate::app::sharing::review(ui, api);
+                    }
+                } else {
+                    caption(ui, "默认仅分享离线示例。勾选后，对方应用模板即可联网。");
+                }
+            }
+            Err(err) => {
+                *embed_api = false;
+                ui.colored_label(LILAC, format!("仅可离线导出。{err}"));
+            }
+        }
     }
     ui.add_space(4.);
     let custom = design
@@ -189,7 +221,9 @@ pub(super) fn sharing(ui: &mut Ui, design: &AppConfig, embed_fonts: &mut bool) -
     button(
         ui,
         Icon::Download,
-        if custom {
+        if *embed_api {
+            "导出联网模板包"
+        } else if custom {
             "连同示例数据导出"
         } else {
             "导出模板包"
@@ -217,7 +251,7 @@ mod tests {
         templates::apply(&mut design, templates::Preset::Paper);
         let item = store::save(&dir.path().join("other"), "周末", &design).unwrap();
         let bundle = dir.path().join("周末.dayframe");
-        package::export(item.saved_path().unwrap(), &bundle, true).unwrap();
+        package::export(item.saved_path().unwrap(), &bundle, true, &[]).unwrap();
         let mut profile = AppConfig::default();
         let original = profile.clone();
         let mut center =

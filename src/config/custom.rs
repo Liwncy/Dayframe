@@ -1,5 +1,5 @@
 //! Self-contained, declarative widget snapshots. No requests or scripts.
-use crate::data::json_path::{get_path, parse_path};
+use crate::data::json_path::parse_path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashSet, path::PathBuf};
@@ -86,20 +86,33 @@ impl Element {
         }
     }
 
-    fn bound<'a>(&self, data: &'a Value) -> Option<&'a Value> {
-        get_path(data, &self.path).ok().flatten()
+    fn bound<'a>(&self, data: &'a Value) -> Option<std::borrow::Cow<'a, Value>> {
+        crate::data::fields::resolve(data, &self.path)
     }
 
     pub fn progress(&self, data: &Value) -> Option<f32> {
-        let n = if self.path.is_empty() {
-            self.text.trim().parse::<f64>().ok()?
-        } else {
-            self.bound(data)?.as_f64()?
-        };
-        if !n.is_finite() || self.maximum == 0 {
+        if self.maximum == 0 {
             return None;
         }
-        Some((n / f64::from(self.maximum)).clamp(0., 1.) as f32)
+        let parse = |s: &str| {
+            let s = s.trim();
+            let (s, scale) = match s.strip_suffix(['%', '％']) {
+                Some(percent) => (percent.trim_end(), 100.0),
+                None => (s, f64::from(self.maximum)),
+            };
+            Some(s.parse::<f64>().ok()? / scale)
+        };
+        let ratio = if self.path.is_empty() {
+            parse(&self.text)?
+        } else {
+            let v = self.bound(data)?;
+            if let Some(s) = v.as_str() {
+                parse(s)?
+            } else {
+                v.as_f64()? / f64::from(self.maximum)
+            }
+        };
+        ratio.is_finite().then(|| ratio.clamp(0., 1.) as f32)
     }
 
     fn format(&self, value: &str) -> String {
@@ -125,6 +138,7 @@ impl Element {
         if self.path.is_empty() {
             lines.extend(self.text.lines().take(limit).map(|line| self.format(line)));
         } else if let Some(value) = self.bound(data) {
+            let value = value.as_ref();
             let values = match value {
                 Value::Array(items) if self.kind == Kind::List => items.as_slice(),
                 _ => std::slice::from_ref(value),
@@ -148,6 +162,30 @@ impl Element {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Merge {
+    pub paths: String,
+    pub field: String,
+    pub sort: String,
+    pub descending: bool,
+    pub distinct: bool,
+    pub limit: usize,
+}
+
+impl Default for Merge {
+    fn default() -> Self {
+        Self {
+            paths: String::new(),
+            field: String::new(),
+            sort: String::new(),
+            descending: true,
+            distinct: true,
+            limit: 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
     pub version: u32,
     pub id: String,
@@ -157,10 +195,26 @@ pub struct Definition {
     pub elements: Vec<Element>,
     pub sample: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<Merge>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub linked_area: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<super::api::Binding>,
+    /// Portable copy of the response source when sharing a card without its linked layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_api: Option<super::api::Binding>,
 }
 
 impl Definition {
+    pub fn connections(&self) -> impl Iterator<Item = &super::api::Binding> {
+        self.api.iter().chain(&self.linked_api)
+    }
+
+    pub fn offline(&mut self) {
+        self.api = None;
+        self.linked_api = None;
+    }
+
     pub fn blank() -> Self {
         Self {
             version: 1,
@@ -170,7 +224,10 @@ impl Definition {
             height: 320,
             elements: vec![],
             sample: serde_json::json!({}),
+            merge: None,
+            linked_area: String::new(),
             api: None,
+            linked_api: None,
         }
     }
 
@@ -230,8 +287,27 @@ impl Definition {
         if self.elements.is_empty() || self.elements.len() > MAX_ELEMENTS {
             return Err(format!("请保留 1 至 {MAX_ELEMENTS} 个元素"));
         }
-        if let Some(api) = &self.api {
+        for api in self.connections() {
             api.validate()?;
+        }
+        if self.linked_api.is_some() && !self.linked_area.is_empty() {
+            return Err("请只选择一个关联数据来源".into());
+        }
+        if self.linked_area.len() > 256 {
+            return Err("关联区域 ID 过长".into());
+        }
+        if let Some(m) = &self.merge {
+            if !(1..=12).contains(&m.limit)
+                || m.paths.len() > 2048
+                || m.paths.lines().count() > 32
+                || m.paths
+                    .lines()
+                    .map(str::trim)
+                    .chain([m.sort.as_str(), m.field.as_str()])
+                    .any(|p| p.len() > 512 || parse_path(p).is_err())
+            {
+                return Err("列表最多合并 32 个字段，显示 1 至 12 条，请检查字段路径".into());
+            }
         }
         if !self.sample.is_array() && !self.sample.is_object() {
             return Err("示例数据应为 JSON 对象或数组".into());
@@ -259,7 +335,7 @@ impl Definition {
             {
                 return Err("文本或绑定字段过长".into());
             }
-            if item.path.trim() != item.path || parse_path(&item.path).is_err() {
+            if !crate::data::fields::valid(&item.path) {
                 return Err(format!("元素 {} 的字段路径无效", item.id));
             }
             if item.kind == Kind::Image {

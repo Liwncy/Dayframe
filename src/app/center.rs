@@ -48,6 +48,8 @@ pub(super) enum Event {
 pub(super) struct TemplateCenter {
     root: PathBuf,
     items: Vec<Entry>,
+    // Temporary recipient choices never change the original template or its export.
+    personalized: Option<Entry>,
     thumbs: Thumbnails,
     reports: Reports,
     preview: Option<Preview>,
@@ -59,6 +61,7 @@ pub(super) struct TemplateCenter {
     confirming: bool,
     transfer: Option<transfer::Transfer>,
     embed_fonts: bool,
+    embed_api: bool,
     notice: Option<String>,
     warning: Option<String>,
     error: Option<String>,
@@ -79,6 +82,7 @@ impl TemplateCenter {
         Self {
             thumbs: Thumbnails::new(ctx, &items, reports),
             items,
+            personalized: None,
             warning,
             root,
             reports: reports.clone(),
@@ -91,6 +95,7 @@ impl TemplateCenter {
             confirming: false,
             transfer: None,
             embed_fonts: true,
+            embed_api: false,
             notice: None,
             error: None,
         }
@@ -98,9 +103,24 @@ impl TemplateCenter {
 
     fn navigate(&mut self, ctx: &Context, page: Page) {
         self.page = page;
+        self.personalized = match page {
+            Page::Detail(i)
+                if self.items[i].design.areas.iter().any(|area| {
+                    area.source
+                        .widget
+                        .custom
+                        .as_deref()
+                        .is_some_and(super::parameters::available)
+                }) =>
+            {
+                Some(self.items[i].clone())
+            }
+            _ => None,
+        };
         self.preview = (page != Page::Browse).then(|| Preview::new(ctx));
         self.focus_name = page == Page::Save;
         self.embed_fonts = true;
+        self.embed_api = false;
         self.confirming = false;
         self.notice = None;
         self.error = None;
@@ -196,7 +216,21 @@ impl TemplateCenter {
             Action::Back if self.page == Page::Browse => return Event::Close,
             Action::Back => self.navigate(ctx, Page::Browse),
             Action::Open(page) => self.navigate(ctx, page),
-            Action::Apply(i) => match self.items[i].install(profile) {
+            Action::Apply(i)
+                if self.page != Page::Detail(i)
+                    && templates::package::connections(&self.items[i].design)
+                        .next()
+                        .is_some() =>
+            {
+                self.navigate(ctx, Page::Detail(i));
+            }
+            Action::Apply(i) => match self
+                .personalized
+                .as_ref()
+                .filter(|_| self.page == Page::Detail(i))
+                .unwrap_or(&self.items[i])
+                .install(profile)
+            {
                 Ok(()) => {
                     // Hand the rendered design to the editor before the first
                     // frame. A result pending on the old canvas cannot replace it.
@@ -236,7 +270,10 @@ impl TemplateCenter {
     ) {
         let design = index.map_or(profile, |i| &self.items[i].design);
         let preview = self.preview.as_mut().expect("preview page");
-        preview.refresh(design, &preview_weather(design, &self.reports));
+        preview.refresh(
+            &thumbnails::offline_design(design),
+            &preview_weather(design, &self.reports),
+        );
         let size = design.resolution;
         egui::SidePanel::right("template-details")
             .resizable(false)
@@ -256,7 +293,32 @@ impl TemplateCenter {
                                 "替换背景、网格、样式和组件。\n保留方案名、分辨率和计划任务。",
                             );
                             ui.add_space(8.);
-                            if button(ui, Icon::Layers, "应用到画布", Tone::Action).clicked() {
+                            let label = if templates::package::connections(design).next().is_some()
+                            {
+                                transfer::network_notice(ui, design);
+                                if let Some(entry) = self.personalized.as_mut() {
+                                    heading(ui, "组件参数");
+                                    for area in &mut entry.design.areas {
+                                        if let Some(def) = area
+                                            .source
+                                            .widget
+                                            .custom
+                                            .as_deref_mut()
+                                            .filter(|d| super::parameters::available(d))
+                                        {
+                                            ui.push_id(&area.id, |ui| {
+                                                ui.colored_label(LILAC, &area.title);
+                                                super::parameters::fields(ui, def, false);
+                                                ui.add_space(8.);
+                                            });
+                                        }
+                                    }
+                                }
+                                "联网并应用到画布"
+                            } else {
+                                "应用到画布"
+                            };
+                            if button(ui, Icon::Layers, label, Tone::Action).clicked() {
                                 *action = Action::Apply(i);
                             }
                             caption(ui, "应用后可按 Ctrl+Z 撤销");
@@ -265,7 +327,15 @@ impl TemplateCenter {
                             }
                             if item.theme == Theme::Mine {
                                 divider(ui);
-                                if transfer::sharing(ui, design, &mut self.embed_fonts) {
+                                if self.personalized.is_some() {
+                                    caption(ui, "参数只用于本次应用。导出使用原模板的值。");
+                                }
+                                if transfer::sharing(
+                                    ui,
+                                    design,
+                                    &mut self.embed_fonts,
+                                    &mut self.embed_api,
+                                ) {
                                     *action = Action::Export(i);
                                 }
                                 if let Some(message) = &self.notice {
@@ -403,6 +473,115 @@ fn paint_preview(ui: &Ui, bounds: Rect, image: &TextureHandle) {
 mod tests {
     use super::*;
     use crate::app::templates::Preset;
+
+    #[test]
+    fn template_parameters_apply_to_the_canvas_without_changing_the_shared_default() {
+        use crate::config::api::{Binding, Parameter};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut profile = AppConfig::default();
+        templates::apply(&mut profile, Preset::Desk);
+        let mut template = profile.clone();
+        let mut widget = crate::config::custom::Definition::example();
+        widget.api = Some(Binding {
+            url: "https://example.com/data".into(),
+            query: [("q".into(), "A".into())].into(),
+            parameters: [(
+                "q".into(),
+                Parameter {
+                    label: "地点".into(),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+        template.areas[0].source.kind = crate::config::SourceKind::Custom;
+        template.areas[0].source.widget.custom = Some(Box::new(widget));
+        store::save(dir.path(), "可调参数", &template).unwrap();
+        let mut center =
+            TemplateCenter::from_dir(&ctx, &profile, &Reports::new(), dir.path().into());
+        let i = center
+            .items
+            .iter()
+            .position(|e| e.name() == "可调参数")
+            .unwrap();
+        center.navigate(&ctx, Page::Detail(i));
+        let design = &mut center.personalized.as_mut().unwrap().design;
+        let b = design.areas[0]
+            .source
+            .widget
+            .custom
+            .as_mut()
+            .unwrap()
+            .api
+            .as_mut()
+            .unwrap();
+        b.query.insert("q".into(), "B".into());
+        assert!(matches!(
+            center.handle(&ctx, &mut profile, Action::Apply(i)),
+            Event::Applied(..)
+        ));
+        assert_eq!(
+            templates::package::connections(&profile)
+                .next()
+                .unwrap()
+                .query["q"],
+            "B"
+        );
+        assert_eq!(
+            templates::package::connections(&center.items[i].design)
+                .next()
+                .unwrap()
+                .query["q"],
+            "A"
+        );
+        center.navigate(&ctx, Page::Browse);
+        assert!(center.personalized.is_none());
+    }
+
+    #[test]
+    fn network_template_requires_detail_before_activation_and_export_is_opt_in() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut profile = AppConfig::default();
+        templates::apply(&mut profile, Preset::Desk);
+        let mut template = profile.clone();
+        let mut def = crate::config::custom::Definition::example();
+        def.api = Some(crate::config::api::Binding {
+            url: "https://example.org/news".into(),
+            ..Default::default()
+        });
+        template.areas[0].source.kind = crate::config::SourceKind::Custom;
+        template.areas[0].source.widget.custom = Some(Box::new(def));
+        store::save(dir.path(), "公开新闻", &template).unwrap();
+        let mut center =
+            TemplateCenter::from_dir(&ctx, &profile, &Reports::new(), dir.path().into());
+        let i = center
+            .items
+            .iter()
+            .position(|e| e.name() == "公开新闻")
+            .unwrap();
+        center.embed_api = true;
+        let original = profile.clone();
+        assert!(matches!(
+            center.handle(&ctx, &mut profile, Action::Apply(i)),
+            Event::Stay
+        ));
+        assert!(center.page == Page::Detail(i));
+        assert!(!center.embed_api);
+        assert_eq!(profile, original);
+        assert!(templates::package::connections(&thumbnails::offline_design(
+            &center.items[i].design
+        ))
+        .next()
+        .is_none());
+        assert!(matches!(
+            center.handle(&ctx, &mut profile, Action::Apply(i)),
+            Event::Applied(..)
+        ));
+        assert_eq!(templates::package::connections(&profile).count(), 1);
+    }
 
     #[test]
     fn preview_and_save_leave_canvas_untouched_then_my_template_can_be_applied() {

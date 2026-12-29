@@ -2,6 +2,7 @@ pub mod api;
 pub mod cache;
 pub mod client;
 pub mod daily;
+pub mod fields;
 pub mod image;
 pub mod json_path;
 pub mod probe;

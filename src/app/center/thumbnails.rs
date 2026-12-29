@@ -7,6 +7,20 @@ use eframe::egui::{Context, TextureHandle};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+// Browsing a template must neither issue a request nor expose cached responses.
+pub(super) fn offline_design(config: &AppConfig) -> std::borrow::Cow<'_, AppConfig> {
+    if crate::data::api::bindings(config).next().is_none() {
+        return std::borrow::Cow::Borrowed(config);
+    }
+    let mut copy = config.clone();
+    for area in &mut copy.areas {
+        if let Some(custom) = &mut area.source.widget.custom {
+            custom.offline();
+        }
+    }
+    std::borrow::Cow::Owned(copy)
+}
+
 pub(super) fn preview_weather(config: &AppConfig, current: &Reports) -> Reports {
     locations(config)
         .into_iter()
@@ -26,7 +40,7 @@ fn thumbnail_model(config: &AppConfig, current: &Reports) -> RenderModel {
         width: (res.width as f32 * scale).round() as u32,
         height: (res.height as f32 * scale).round() as u32,
     };
-    let mut model = RenderModel::at_size(config, size);
+    let mut model = RenderModel::at_size(&offline_design(config), size);
     model.weather = preview_weather(config, current);
     model
 }

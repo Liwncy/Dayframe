@@ -78,7 +78,16 @@ impl Card<'_> {
                     }
                 }
                 Kind::Image => {
-                    if let Some(img) = e.image.as_deref().and_then(read_image) {
+                    let remote = def
+                        .api
+                        .as_ref()
+                        .filter(|_| {
+                            crate::data::fields::resolve(data, &e.path)
+                                .is_some_and(|v| v.is_string())
+                        })
+                        .and_then(|b| crate::data::api::image_path(b, &e.path))
+                        .and_then(|path| read_image(&path));
+                    if let Some(img) = remote.or_else(|| e.image.as_deref().and_then(read_image)) {
                         draw_image(
                             self.canvas,
                             &img,

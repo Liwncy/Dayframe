@@ -73,7 +73,10 @@ fn standalone_demo_round_trip() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/dayframe-icon.png");
     let def = with_picture(src);
     let file = dir.path().join("Dayframe-0.3.0-Repo.dfwidget");
-    assert_eq!(export(def.clone(), look(), &file, false).unwrap(), 1);
+    assert_eq!(
+        export(def.clone(), look(), &file, Options::default()).unwrap(),
+        1
+    );
     let imported = import(&dir.path().join("widgets"), &file).unwrap();
     let preview = render(&imported.widget, &imported.look);
     assert!(preview == render(&def, &look()));
@@ -126,7 +129,19 @@ fn portable_assets_reopen_without_originals_and_duplicate_names_do_not_overwrite
         headers: [("Authorization".into(), "secret-token".into())].into(),
         ..Default::default()
     });
-    assert_eq!(export(def.clone(), original, &file, true).unwrap(), 2);
+    assert_eq!(
+        export(
+            def.clone(),
+            original,
+            &file,
+            Options {
+                fonts: true,
+                online: false
+            }
+        )
+        .unwrap(),
+        2
+    );
     source.close().unwrap();
     {
         let mut zip = ZipArchive::new(BufReader::new(File::open(&file).unwrap())).unwrap();
@@ -179,7 +194,19 @@ fn portable_assets_reopen_without_originals_and_duplicate_names_do_not_overwrite
     assert!(crate::render::fonts::load(font).is_some());
     assert!(render(imported, &actual) == expected);
     let again = destination.path().join("again.dfwidget");
-    assert_eq!(export(imported.clone(), actual, &again, true).unwrap(), 2);
+    assert_eq!(
+        export(
+            imported.clone(),
+            actual,
+            &again,
+            Options {
+                fonts: true,
+                online: false
+            }
+        )
+        .unwrap(),
+        2
+    );
     studio.act(Action::Remove, true, &AppConfig::default());
     assert!(imported.elements[4].image.as_ref().unwrap().is_file());
 }
@@ -191,14 +218,26 @@ fn font_is_optional_and_export_failure_preserves_previous_package() {
     let mut skin = look();
     skin.style.font = Some(temp.path().join("missing.ttf"));
     let def = Definition::example();
-    assert_eq!(export(def.clone(), skin.clone(), &file, false).unwrap(), 0);
+    assert_eq!(
+        export(def.clone(), skin.clone(), &file, Options::default()).unwrap(),
+        0
+    );
     let before = fs::read(&file).unwrap();
-    assert!(export(def, skin, &file, true).is_err());
+    assert!(export(
+        def,
+        skin,
+        &file,
+        Options {
+            fonts: true,
+            online: false
+        }
+    )
+    .is_err());
     assert!(export(
         with_picture(temp.path().join("missing.png")),
         look(),
         &file,
-        false
+        Options::default()
     )
     .is_err());
     assert_eq!(fs::read(&file).unwrap(), before);
@@ -212,7 +251,7 @@ fn font_is_optional_and_export_failure_preserves_previous_package() {
         Definition::example(),
         look(),
         &file.with_extension("dayframe"),
-        false
+        Options::default()
     )
     .is_err());
 }
@@ -226,6 +265,154 @@ fn fixture(file: &Path, manifest: &Manifest, assets: &[(&str, &[u8])]) {
         zip.write_all(bytes).unwrap();
     }
     zip.finish().unwrap();
+}
+
+#[test]
+fn standalone_card_recovers_both_sources_and_requires_confirmation_before_use() {
+    use crate::app::custom::Event;
+    use crate::data::api::{self, Report};
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("news.dfwidget");
+    let mut def = Definition::example();
+    let main = Binding {
+        url: "https://example.com/news".into(),
+        query: [
+            ("day".into(), "{date}".into()),
+            ("lang".into(), "en".into()),
+        ]
+        .into(),
+        parameters: [(
+            "lang".into(),
+            crate::config::api::Parameter {
+                label: "语言".into(),
+                choices: "中文=zh\n英文=en".into(),
+            },
+        )]
+        .into(),
+        refresh_daily: true,
+        plain_text: true,
+        ..Default::default()
+    };
+    let linked = Binding {
+        url: "https://feeds.example.com/other".into(),
+        ..Default::default()
+    };
+    def.api = Some(main.clone());
+    def.linked_area = "other".into();
+    def.elements[0].path = "={text} · {$linked.title}".into();
+    let mut source = Definition::example();
+    source.api = Some(linked.clone());
+    let mut profile = AppConfig::default();
+    profile.areas.clear();
+    assert!(portable(&def, &profile).is_err());
+    let mut area = instance(source);
+    area.id = "other".into();
+    profile.areas.push(area);
+    let card = portable(&def, &profile).unwrap();
+    assert!(card.linked_area.is_empty());
+    assert_eq!(def.linked_area, "other");
+    export(
+        card,
+        look(),
+        &file,
+        Options {
+            online: true,
+            fonts: false,
+        },
+    )
+    .unwrap();
+    let root = dir.path().join("receiver");
+    let imported = import(&root, &file).unwrap();
+    Library::open(root.clone())
+        .import(imported.widget, imported.look)
+        .unwrap();
+    let mut studio = Studio::with_library(&Default::default(), None, Library::open(root));
+    let mut blank = AppConfig::default();
+    blank.areas.clear();
+    studio.act(Action::Open(0), false, &blank);
+    assert_eq!(studio.draft.api.as_ref(), Some(&main));
+    assert_eq!(studio.draft.linked_api.as_ref(), Some(&linked));
+    assert!(api::bindings(&studio.preview_config(&blank))
+        .next()
+        .is_none());
+    assert!(matches!(
+        studio.act(Action::Apply, false, &blank),
+        Event::Stay
+    ));
+    assert!(matches!(studio.pending.take(), Some(Action::Apply)));
+    assert!(matches!(
+        studio.act(Action::Apply, true, &blank),
+        Event::Apply
+    ));
+    let mut placed = studio.as_area();
+    placed.id = "new-card".into();
+    blank.areas.push(placed);
+    let response = |data| Report {
+        data: Some(std::sync::Arc::new(data)),
+        ..Report::failed("")
+    };
+    let a = response(serde_json::json!({"text":"First"}));
+    let b = response(serde_json::json!({"title":"Second"}));
+    let snap = api::snapshots(&blank, |api| Some(if *api == main { &a } else { &b }));
+    let view = crate::data::fields::project(
+        &snap.primary["new-card"],
+        None,
+        Some(&snap.linked["new-card"]),
+        chrono::Local::now().date_naive(),
+    );
+    assert_eq!(studio.draft.elements[0].lines(&view), ["First · Second"]);
+    let offline = dir.path().join("offline.dfwidget");
+    export(studio.draft, look(), &offline, Options::default()).unwrap();
+    assert_eq!(
+        import(dir.path(), &offline)
+            .unwrap()
+            .widget
+            .connections()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn unsafe_bindings_cannot_enter_online_widget_in_either_direction() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("blocked.dfwidget");
+    let options = Options {
+        online: true,
+        fonts: false,
+    };
+    for linked in [true, false] {
+        let mut widget = Definition::example();
+        let binding = Some(Binding {
+            url: "https://example.com/news".into(),
+            headers: [("Authorization".into(), "private".into())].into(),
+            ..Default::default()
+        });
+        if linked {
+            widget.linked_api = binding
+        } else {
+            widget.api = binding
+        }
+        assert!(export(widget.clone(), look(), &path, options).is_err());
+        let mut pkg = Manifest {
+            format: FORMAT.into(),
+            version: 2,
+            widget,
+            look: look(),
+        };
+        fixture(&path, &pkg, &[]);
+        assert!(import(dir.path(), &path).is_err());
+        pkg.version = 1;
+        fixture(&path, &pkg, &[]);
+        assert_eq!(
+            import(dir.path(), &path)
+                .unwrap()
+                .widget
+                .connections()
+                .count(),
+            0
+        );
+    }
 }
 
 #[test]

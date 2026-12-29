@@ -31,7 +31,7 @@ fn background(root: &Path, cfg: &mut AppConfig) {
 }
 
 #[test]
-fn custom_api_settings_are_never_shared_or_activated_by_import() {
+fn offline_packages_strip_custom_api_settings_in_both_directions() {
     let folder = tempdir().unwrap();
     let mut cfg = config();
     let mut d = crate::config::custom::Definition::example();
@@ -46,7 +46,7 @@ fn custom_api_settings_are_never_shared_or_activated_by_import() {
     cfg.areas[0].source.widget.custom = Some(Box::new(d));
     let saved = store::save(folder.path(), "私有组件", &cfg).unwrap();
     let bundle = folder.path().join("export.dayframe");
-    export(saved.saved_path().unwrap(), &bundle, true).unwrap();
+    export(saved.saved_path().unwrap(), &bundle, true, &[]).unwrap();
     let mut zip = ZipArchive::new(BufReader::new(File::open(&bundle).unwrap())).unwrap();
     let json = String::from_utf8(read_entry(&mut zip, MANIFEST, MAX_MANIFEST).unwrap()).unwrap();
     for secret in ["secret-endpoint", "private-header", "private-query"] {
@@ -143,7 +143,7 @@ fn custom_demo_round_trip() {
     let design = store::save(temp.path(), "山间工作台", &cfg).unwrap();
     let bundle = temp.path().join("Dayframe-0.3.0-Studio.dayframe");
     assert_eq!(
-        export(design.saved_path().unwrap(), &bundle, true).unwrap(),
+        export(design.saved_path().unwrap(), &bundle, true, &[]).unwrap(),
         1
     );
     let target = temp.path().join("import");
@@ -194,7 +194,7 @@ fn custom_template_preserves_images_and_accepts_v1_designs() {
     let saved = store::save(source.path(), "统计看板", &cfg).unwrap();
     let before = render_to_image(&RenderModel::from_config(&cfg)).unwrap();
     assert_eq!(
-        export(saved.saved_path().unwrap(), &bundle, true).unwrap(),
+        export(saved.saved_path().unwrap(), &bundle, true, &[]).unwrap(),
         1
     );
     source.close().unwrap();
@@ -254,7 +254,7 @@ fn portable_round_trip_keeps_pixels_after_removing_all_source_files() {
     let fitted = list.last().unwrap();
     assert_ne!(fitted.design.resolution, original.resolution);
     assert_eq!(
-        export(fitted.saved_path().unwrap(), &bundle, true).unwrap(),
+        export(fitted.saved_path().unwrap(), &bundle, true, &[]).unwrap(),
         3
     );
     let mut archive = ZipArchive::new(BufReader::new(File::open(&bundle).unwrap())).unwrap();
@@ -302,7 +302,10 @@ fn portable_round_trip_keeps_pixels_after_removing_all_source_files() {
     .unwrap();
     assert_eq!(refs, 5);
     let copy = second.path().join("再次分享.dayframe");
-    assert_eq!(export(item.saved_path().unwrap(), &copy, true).unwrap(), 3);
+    assert_eq!(
+        export(item.saved_path().unwrap(), &copy, true, &[]).unwrap(),
+        3
+    );
     item.remove().unwrap();
     assert!(before == render_to_image(&RenderModel::from_config(&restored)).unwrap());
 }
@@ -326,10 +329,10 @@ fn builtins_stay_portable_and_optional_fonts_and_credentials_are_removed() {
     let entry = store::save(dir.path(), "分享", &cfg).unwrap();
     let package = dir.path().join("design.dayframe");
     fs::write(&package, b"previous content").unwrap();
-    assert!(export(entry.saved_path().unwrap(), &package, true).is_err());
+    assert!(export(entry.saved_path().unwrap(), &package, true, &[]).is_err());
     assert_eq!(fs::read(&package).unwrap(), b"previous content");
     assert_eq!(
-        export(entry.saved_path().unwrap(), &package, false).unwrap(),
+        export(entry.saved_path().unwrap(), &package, false, &[]).unwrap(),
         0
     );
     let mut archive = ZipArchive::new(BufReader::new(File::open(&package).unwrap())).unwrap();
@@ -420,4 +423,158 @@ fn rejects_external_paths_bad_hashes_unlisted_entries_and_invalid_media() {
         .0
         .iter()
         .all(|item| item.theme != Theme::Mine));
+}
+
+#[test]
+fn offline_and_online_packages_preserve_rules_and_only_share_reviewed_connections() {
+    use crate::config::{
+        api::{Binding, RemoteImage},
+        custom::{Definition, Merge},
+    };
+    let dir = tempdir().unwrap();
+    let mut def = Definition::example();
+    def.merge = Some(Merge {
+        paths: "groups.*".into(),
+        field: "name".into(),
+        ..Default::default()
+    });
+    def.linked_area = "second".into();
+    def.elements[0].path = "={$local.short} · {$list.0}".into();
+    def.api = Some(Binding {
+        url: "https://example.com/data".into(),
+        query: [("day".into(), "{yyyymmdd}".into())].into(),
+        image: Some(RemoteImage {
+            path: "image".into(),
+            origin: "https://media.example.com".into(),
+        }),
+        refresh_daily: true,
+        ..Default::default()
+    });
+    let mut cfg = config();
+    cfg.areas[0].source.kind = SourceKind::Custom;
+    cfg.areas[0].source.widget.custom = Some(Box::new(def.clone()));
+    let source = store::save(dir.path(), "新闻", &cfg).unwrap();
+    let bundle = dir.path().join("custom.dayframe");
+    export(source.saved_path().unwrap(), &bundle, false, &[]).unwrap();
+    let mut zip = ZipArchive::new(BufReader::new(File::open(&bundle).unwrap())).unwrap();
+    let raw = String::from_utf8(read_entry(&mut zip, MANIFEST, MAX_MANIFEST).unwrap()).unwrap();
+    assert!(!raw.contains("example.com"));
+    let root = dir.path().join("restored");
+    let name = import(&root, &bundle).unwrap();
+    let (items, err) = store::load(&root, &cfg);
+    assert!(err.is_none());
+    let item = items.iter().find(|e| e.name() == name).unwrap();
+    let online = dir.path().join("online.dayframe");
+    let reviewed = vec![def.api.clone().unwrap()];
+    export(source.saved_path().unwrap(), &online, false, &reviewed).unwrap();
+    let name = import(&root, &online).unwrap();
+    let (restored, err) = store::load(&root, &cfg);
+    assert!(err.is_none());
+    let connected = restored.iter().find(|e| e.name() == name).unwrap();
+    assert_eq!(
+        connected.design.areas[0].source.widget.custom.as_deref(),
+        Some(&def)
+    );
+    assert!(!connected.design.schedule.enabled);
+    let mut changed = reviewed;
+    changed[0].url.push_str("/another");
+    assert!(export(source.saved_path().unwrap(), &online, false, &changed).is_err());
+    def.api = None;
+    assert_eq!(
+        item.design.areas[0].source.widget.custom.as_deref(),
+        Some(&def)
+    );
+}
+
+#[test]
+fn resharing_a_portable_widget_in_a_template_respects_both_api_choices() {
+    let dir = tempdir().unwrap();
+    let mut cfg = config();
+    let mut def = crate::config::custom::Definition::example();
+    def.api = Some(Binding {
+        url: "https://example.org/main".into(),
+        query: [("city".into(), "北京".into())].into(),
+        parameters: [(
+            "city".into(),
+            crate::config::api::Parameter {
+                label: "城市".into(),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    });
+    def.linked_api = Some(Binding {
+        url: "https://other.example.org/linked".into(),
+        ..Default::default()
+    });
+    cfg.areas[0].enabled = false;
+    cfg.areas[0].source.kind = SourceKind::Custom;
+    cfg.areas[0].source.widget.custom = Some(Box::new(def));
+    let saved = store::save(dir.path(), "组合", &cfg).unwrap();
+    let reviewed: Vec<_> = connections(&cfg).cloned().collect();
+    assert_eq!(reviewed.len(), 2);
+    let source = saved.saved_path().unwrap();
+    let file = dir.path().join("card.dayframe");
+    assert!(export(source, &file, false, &reviewed[..1]).is_err());
+    for choice in [&reviewed[..], &[][..]] {
+        export(source, &file, false, choice).unwrap();
+        let restored = archive::read::<Manifest>(dir.path(), &file).unwrap();
+        assert!(connections(&restored.design).eq(choice.iter()));
+        assert!(!restored.design.areas[0].enabled);
+    }
+}
+
+#[test]
+fn online_package_rejects_sensitive_or_local_bindings_including_hidden_layers() {
+    use crate::config::api::RemoteImage;
+    let mut api = Binding {
+        url: "https://public.example.org/data?limit=4".into(),
+        plain_text: true,
+        ..Default::default()
+    };
+    shareable(&api).unwrap();
+    for raw in [
+        "http://example.org/data",
+        "https://localhost./",
+        "https://example.local/",
+        "https://127.0.0.1/",
+        "https://[::1]/",
+        "https://example.org/?api%5Fkey=value",
+        "https://example.org/?Access-Token=value",
+        "https://{date}.example.org/",
+    ] {
+        assert!(
+            shareable(&Binding {
+                url: raw.into(),
+                ..api.clone()
+            })
+            .is_err(),
+            "{raw}"
+        );
+    }
+    api.query.insert("client_secret".into(), "hidden".into());
+    assert!(shareable(&api).is_err());
+    api.query.clear();
+    api.plain_text = false;
+    api.image = Some(RemoteImage {
+        path: "image".into(),
+        origin: "https://192.168.0.1".into(),
+    });
+    assert!(shareable(&api).is_err());
+    api.image = None;
+    api.headers.insert("Authorization".into(), "private".into());
+    let mut cfg = config();
+    let mut def = crate::config::custom::Definition::example();
+    def.api = Some(api.clone());
+    cfg.areas[0].enabled = false;
+    cfg.areas[0].source.kind = SourceKind::Custom;
+    cfg.areas[0].source.widget.custom = Some(Box::new(def));
+    let dir = tempdir().unwrap();
+    let saved = store::save(dir.path(), "隐藏组件", &cfg).unwrap();
+    let file = dir.path().join("invalid.dayframe");
+    assert!(export(saved.saved_path().unwrap(), &file, true, &[api]).is_err());
+    assert!(!file.exists());
+    fixture(&file, cfg, 2, None);
+    assert!(import(&dir.path().join("recipient"), &file).is_err());
 }
